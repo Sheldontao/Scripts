@@ -13,14 +13,22 @@ let rawConfig =
       )
     : $files[0];
 let config = typeof rawConfig === "string" ? JSON.parse(rawConfig) : rawConfig;
-let proxies = await produceArtifact({
+// sing-box producer 默认输出 {outbounds, endpoints}；internal 模式返回扁平数组，
+// 会把 wireguard / tailscale 等 endpoint 一起塞进 outbounds（1.13 起 wireguard outbound 已移除）
+const produced = await produceArtifact({
   name,
   type: /^1$|col/i.test(type) ? "collection" : "subscription",
   platform: "sing-box",
-  produceType: "internal",
 });
+const producedConfig = JSON.parse(produced);
+const nodeOutbounds = producedConfig.outbounds || [];
+const nodeEndpoints = producedConfig.endpoints || [];
+const proxies = [...nodeOutbounds, ...nodeEndpoints];
 
-config.outbounds.push(...proxies);
+config.outbounds.push(...nodeOutbounds);
+if (nodeEndpoints.length > 0) {
+  config.endpoints = (config.endpoints || []).concat(nodeEndpoints);
+}
 
 config.outbounds.map((i) => {
   if (["all"].includes(i.tag)) {
