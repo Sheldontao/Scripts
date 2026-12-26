@@ -4,8 +4,8 @@
 #!icon=https://raw.githubusercontent.com/luestr/IconResource/main/App_icon/120px/RedPaper.png
 #!homepage=https://github.com/Sheldontao/Scripts
 #!raw-url=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xiaohongshu.plugin
-#!loon_version = 3.5.1(978)
-#!date = 2026-10-19 20:53:22
+#!loon_version = 3.5.1(983)
+#!date = 2026-12-26 17:57:40
 
 
 [Argument]
@@ -37,26 +37,26 @@ AND, ((PROTOCOL,QUIC), (OR, ((IP-CIDR, 101.227.133.99/32, no-resolve), (IP-CIDR,
 
 [Rewrite]
 # --- 惊喜弹窗 & 营销活动 ---
-^https:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/surprisebox\/(get_style|open|submit_action) reject-dict
-^https?:\/\/www\.(xiaohongshu|rnote)\.com\/api\/marketing\/box\/trigger reject-dict
+request if ${url} ~= /^https:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/surprisebox\/(get_style|open|submit_action)/i then reject_dict(200)
+request if ${url} ~= /^https?:\/\/www\.(xiaohongshu|rnote)\.com\/api\/marketing\/box\/trigger/i then reject_dict(200)
 
 # --- 信息流广告 & 引导 ---
-^https?:\/\/(edith|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/(guide\/user_banner|note\/guide|ads\/resource|hey\/\w+\/hey_gallery) reject-dict
+request if ${url} ~= /^https?:\/\/(edith|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/(guide\/user_banner|note\/guide|ads\/resource|hey\/\w+\/hey_gallery)/i then reject_dict(200)
 
 # --- 搜索页净化 ---
-^https:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/banner_list$ response-body-json-replace data {}
-^https:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/hot_list$ response-body-json-replace data.items []
-^https?:\/\/(so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/hint response-body-json-replace data.hint_words []
-^https?:\/\/(so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/trending response-body-json-jq 'del(.data.data)'
+response if ${url} ~= /^https:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/banner_list$/i then response.json.jq(`.data = {}`)
+response if ${url} ~= /^https:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/hot_list$/i then response.json.jq(`.data.items = []`)
+response if ${url} ~= /^https?:\/\/(so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/hint/i then response.json.jq(`.data.hint_words = []`)
+response if ${url} ~= /^https?:\/\/(so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/trending/i then response.json.jq(`del(.data.data)`)
 
 # --- 整体配置 (包含开屏、皮肤、侧边栏新年配置清理) ---
-^https?:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/system_service\/config response-body-json-jq '.data.configs |= with_entries(select(.key | (ascii_downcase | contains("splash") or contains("cny") or contains("theme") or contains("loading_img")) | not))'
-^https?:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/system\/service\/ui\/config response-body-json-jq 'del(.data.sideConfigHomepage?.componentConfig?.sidebar_config_cny_2025, .data.sideConfigPersonalPage?.componentConfig?.sidebar_config_cny_2025)'
-^https?:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/system_service\/splash_config reject-dict
+response if ${url} ~= /^https?:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/system_service\/config/i then response.json.jq(`.data.configs |= with_entries(select(.key | (ascii_downcase | contains("splash") or contains("cny") or contains("theme") or contains("loading_img")) | not))`)
+response if ${url} ~= /^https?:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/system\/service\/ui\/config/i then response.json.jq(`del(.data.sideConfigHomepage?.componentConfig?.sidebar_config_cny_2025, .data.sideConfigPersonalPage?.componentConfig?.sidebar_config_cny_2025)`)
+request if ${url} ~= /^https?:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/system_service\/splash_config/i then reject_dict(200)
 
 # --- 网络 & DNS 屏蔽 ---
-^https?:\/\/.*\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/httpdns reject-dict
-^https?:\/\/.*\.xhscdn\.com\/(.*\/httpdns|o_live_p2p_mobilesdk) reject-dict
+request if ${url} ~= /^https?:\/\/.*\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/httpdns/i then reject_dict(200)
+request if ${url} ~= /^https?:\/\/.*\.xhscdn\.com\/(.*\/httpdns|o_live_p2p_mobilesdk)/i then reject_dict(200)
 # httpdns 端点已漂移至 gslb/mediacloud（2026-10 抓包核实）
 request if ${url} ~= /^https:\/\/(gslb|mediacloud)\.(xiaohongshu|rnote)\.com\/api\/httpdns/ then reject_dict(200)
 # o_live_p2p_mobilesdk 已漂移至第三方明文 HTTP 域
@@ -74,37 +74,37 @@ request if ${xhs_incognito_extra} == true && ${url} ~= /^https:\/\/edith\.(xiaoh
 request if ${xhs_incognito_extra} == true && ${url} ~= /^https:\/\/www\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/(ads\/apple\/record|tag\/ads_engage)$/ then reject_dict(200)
 
 # --- 详情页 & 小部件 ---
-^https?:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/widgets response-body-json-jq 'del(.data.cooperate_binds?, .data.generic?, .data.note_next_step?, .data.widget_list?)'
+response if ${url} ~= /^https?:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/widgets/i then response.json.jq(`del(.data.cooperate_binds?, .data.generic?, .data.note_next_step?, .data.widget_list?)`)
 
 # --- 关注列表 & 推荐净化 ---
 # 仅保留好友发布的动态
-^https?:\/\/(edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/user\/followings\/followfeed response-body-json-jq '.data.items? |= map(select(.recommend_reason == "friend_post"))'
+response if ${url} ~= /^https?:\/\/(edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/user\/followings\/followfeed/i then response.json.jq(`.data.items? |= map(select(.recommend_reason == "friend_post"))`)
 # 屏蔽推荐用户卡片
-^https?:\/\/(edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/followfeed response-body-json-jq '.data.items? |= map(select(.recommend_reason != "recommend_user"))'
+response if ${url} ~= /^https?:\/\/(edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/followfeed/i then response.json.jq(`.data.items? |= map(select(.recommend_reason != "recommend_user"))`)
 # 屏蔽“你可能感兴趣的人”
-^https?:\/\/(edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/recommend\/user\/follow_recommend response-body-json-jq 'if .data?.title == "你可能感兴趣的人" then .data = {} else . end'
+response if ${url} ~= /^https?:\/\/(edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/recommend\/user\/follow_recommend/i then response.json.jq(`if .data?.title == "你可能感兴趣的人" then .data = {} else . end`)
 
 # --- 其他 ---
 # 评论区图片水印屏蔽
-^https?:\/\/ci\.(xiaohongshu|rnote)\.com\/system_config\/watermark reject-img
+request if ${url} ~= /^https?:\/\/ci\.(xiaohongshu|rnote)\.com\/system_config\/watermark/i then reject_img(200)
 
 [Script]
 # 详情预加载屏蔽词过滤
-http-response ^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/detailfeed\/preload script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js, requires-body=true, tag=小红书preload屏蔽词过滤, argument = [{xhs_des_regex},{xhs_loglevel}]
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/detailfeed\/preload/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_des_regex}, ${xhs_loglevel}}) with tag="小红书preload屏蔽词过滤", requires_body=true
 
 # 信息流,homefeed regex过滤，图片水印
-http-response ^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/homefeed script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js, requires-body=true, tag=小红书首页流regex过滤, argument = [{xhs_des_regex},{xhs_nickname_regex},{xhs_counts_threshold},{xhs_comment_like_ratio_threshold},{xhs_loglevel}]
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/homefeed/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_des_regex}, ${xhs_nickname_regex}, ${xhs_counts_threshold}, ${xhs_comment_like_ratio_threshold}, ${xhs_loglevel}}) with tag="小红书首页流regex过滤", requires_body=true
 
 # 搜索页
-http-response ^https?:\/\/(?:so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/notes script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js, requires-body=true, tag=小红书搜索页, argument = [{xhs_search_des_regex},{xhs_search_nickname_regex},{xhs_comment_like_ratio_threshold},{xhs_general_comment_like_ratio_threshold},{xhs_general_counts_threshold},{xhs_loglevel}]
+response if ${url} ~= /^https?:\/\/(?:so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/notes/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_search_des_regex}, ${xhs_search_nickname_regex}, ${xhs_comment_like_ratio_threshold}, ${xhs_general_comment_like_ratio_threshold}, ${xhs_general_counts_threshold}, ${xhs_loglevel}}) with tag="小红书搜索页", requires_body=true
 
 # 实况、图片、视频水印
-http-response ^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note(\/imagefeed|\/live_photo\/save|\/feed|\/videofeed\?|\/video\/save) script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js, requires-body=true, tag=图片水印视频水印, argument = [{xhs_des_regex},{xhs_image_quality},{xhs_hard_block},{xhs_loglevel}]
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note(\/imagefeed|\/live_photo\/save|\/feed|\/videofeed\?)/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_des_regex}, ${xhs_image_quality}, ${xhs_hard_block}, ${xhs_loglevel}}) with tag="图片水印视频水印", requires_body=true
 # 视频保存：命中详情正则时解除限制并按开关硬屏蔽
-http-response ^https?:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/video\/save script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js, requires-body=true, tag=小红书视频保存硬屏蔽, argument = [{xhs_des_regex},{xhs_hard_block},{xhs_loglevel}]
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/video\/save/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_des_regex}, ${xhs_hard_block}, ${xhs_loglevel}}) with tag="小红书视频保存硬屏蔽", requires_body=true
 # 评论区Regex、图片、live图水印，表情包下载
-http-response ^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/comment(\/list|\/sub_comments) script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js, requires-body=true, tag=小红书评论区Regex/去水印存储, argument = [{xhs_loglevel},{xhs_comment_regex}]
-http-response ^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/interaction\/comment\/video\/download script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js, requires-body=true, tag=小红书评论区去水印下载, argument = [{xhs_loglevel}]
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/comment(\/list|\/sub_comments)/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_loglevel}, ${xhs_comment_regex}}) with tag="小红书评论区Regex/去水印存储", requires_body=true
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/interaction\/comment\/video\/download/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_loglevel}}) with tag="小红书评论区去水印下载", requires_body=true
 
 # =====================================
 # MITM：中间人攻击，解密/跳过相关域名的内容，"-"开头为跳过
