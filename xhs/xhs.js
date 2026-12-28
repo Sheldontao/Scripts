@@ -352,6 +352,15 @@ if (
 }
 
 if (url.includes("/search/notes")) {
+  // 移除搜索结果顶部 AI 总结 / 点点问答卡片（9.61 实测位于 data.onebox，model_type="search_agent"）
+  const removeSearchAiCard =
+    runtimeArgument.xhs_search_ai_card === undefined
+      ? true
+      : parseBoolean(runtimeArgument.xhs_search_ai_card);
+  if (removeSearchAiCard && obj.data && obj.data.onebox) {
+    delete obj.data.onebox;
+    logInfo("[Search] Removed data.onebox (AI summary card)");
+  }
   // 搜索结果
   if (obj.data.items?.length > 0) {
     obj.data.items = obj.data.items.filter((i) => i.model_type === "note");
@@ -945,6 +954,96 @@ if (url.includes("/api/sns/v1/interaction/comment/video/download?")) {
   }
 }
 
+// 详情与预加载共用的命中处理：保持硬屏蔽骨架/软标记行为完全一致。
+// fallbackNoteId 用于 preload_map 这类键名即 note_id、对象内未必带 id 的场景。
+function processDetailNote(note, descRegexes, logTag, fallbackNoteId) {
+  if (!note || typeof note !== "object") {
+    return false;
+  }
+  const displayTitle = note?.display_title || note?.note?.display_title || "";
+  const title = note?.title || note?.note?.title || "";
+  const desc = note?.desc || note?.note?.desc || "";
+  const tags = note?.hash_tag
+    ? note.hash_tag.map((t) => t.name).join(" ")
+    : note?.note?.hash_tag
+      ? note.note.hash_tag.map((t) => t.name).join(" ")
+      : "";
+  const contentParts = [displayTitle, title, desc, tags].filter(Boolean);
+  const contentToMatch = Array.from(new Set(contentParts)).join(" ").trim();
+  if (!contentToMatch) {
+    return false;
+  }
+
+  for (const regex of descRegexes) {
+    if (regex.test(contentToMatch)) {
+      const hardBlock = parseBoolean(runtimeArgument.xhs_hard_block);
+      if (hardBlock) {
+        logInfo(
+          `[${logTag}] Blocked (Match: ${regex.source}): ${contentToMatch.substring(0, 50)}...`,
+        );
+        // 硬屏蔽（骨架模式）：删除图片/视频/评论等内容字段，保留 title/作者/desc 提示。
+        // 记录 note_id，评论接口按缓存拦截，退出时由 /videofeed/exit 上报未曝光。
+        const hardBlockMsg = `已硬屏蔽，命中xhs_des_regex:${regex.source}`;
+        const blockedNoteId =
+          note?.id ||
+          note?.note_id ||
+          note?.note?.id ||
+          note?.note?.note_id ||
+          fallbackNoteId;
+        if (blockedNoteId) {
+          let blockedIds = [];
+          try {
+            blockedIds = JSON.parse(
+              $.getdata("xhs.blocked_note_ids") || "[]",
+            );
+          } catch (e) {
+            blockedIds = [];
+          }
+          if (!Array.isArray(blockedIds)) {
+            blockedIds = [];
+          }
+          blockedIds = Array.from(
+            new Set(blockedIds.concat([blockedNoteId])),
+          ).slice(-100);
+          $.setdata(JSON.stringify(blockedIds), "xhs.blocked_note_ids");
+          logDebug(`[${logTag}] cached blocked note id: ${blockedNoteId}`);
+        }
+        for (const n of [note, note?.note]) {
+          if (!n || typeof n !== "object") {
+            continue;
+          }
+          delete n.images_list;
+          delete n.image_list;
+          delete n.video;
+          delete n.comment_list;
+          delete n.hash_tag;
+          delete n.tag_list;
+          delete n.interact_info;
+          delete n.widgets_groups;
+          delete n.goods_info;
+          if (typeof n.desc === "string" || n.desc === undefined) {
+            n.desc = hardBlockMsg;
+          }
+        }
+      } else {
+        logInfo(
+          `[${logTag}] Marked (Match: ${regex.source}): ${contentToMatch.substring(0, 50)}...`,
+        );
+        // 软标记：desc 替换为命中提示，笔记其余内容保持正常展示。
+        const hitMsg = `命中xhs_des_regex:${regex.source}`;
+        if (note && typeof note.desc === "string") {
+          note.desc = hitMsg;
+        }
+        if (note?.note && typeof note.note.desc === "string") {
+          note.note.desc = hitMsg;
+        }
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 // 详情页过滤逻辑 (全能版)
 if (
   url.includes("/note/feed") ||
@@ -963,94 +1062,16 @@ if (
       // 视频流可能在 note_list 里，或者直接就是 noteItem
       const notes = noteItem?.note_list || [noteItem];
       for (let note of notes) {
-        const displayTitle = note?.display_title || note?.note?.display_title || "";
-        const title = note?.title || note?.note?.title || "";
-        const desc = note?.desc || note?.note?.desc || "";
-        const tags = note?.hash_tag
-          ? note.hash_tag.map((t) => t.name).join(" ")
-          : note?.note?.hash_tag
-            ? note.note.hash_tag.map((t) => t.name).join(" ")
-            : "";
-        const contentParts = [displayTitle, title, desc, tags].filter(Boolean);
-        const contentToMatch = Array.from(new Set(contentParts)).join(" ").trim();
-
-        if (contentToMatch) {
-          for (const regex of descRegexes) {
-            if (regex.test(contentToMatch)) {
-              const hardBlock = parseBoolean(runtimeArgument.xhs_hard_block);
-              if (hardBlock) {
-                logInfo(
-                  `[Detail] Blocked (Match: ${regex.source}): ${contentToMatch.substring(0, 50)}...`,
-                );
-                // 硬屏蔽（骨架模式）：基于软屏蔽的合法响应，删除图片/评论等
-                // 内容字段，仅保留 title/作者/desc 提示骨架，避免整响应清空
-                // 导致的无提示纯白屏。记录 note_id，评论接口按缓存拦截，
-                // 退出视频页时由 /videofeed/exit 上报未曝光，抑制同类推荐。
-                const hardBlockMsg = `已硬屏蔽，命中xhs_des_regex:${regex.source}`;
-                const blockedNoteId =
-                  note?.id ||
-                  note?.note_id ||
-                  note?.note?.id ||
-                  note?.note?.note_id;
-                if (blockedNoteId) {
-                  let blockedIds = [];
-                  try {
-                    blockedIds = JSON.parse(
-                      $.getdata("xhs.blocked_note_ids") || "[]",
-                    );
-                  } catch (e) {
-                    blockedIds = [];
-                  }
-                  if (!Array.isArray(blockedIds)) {
-                    blockedIds = [];
-                  }
-                  blockedIds = Array.from(
-                    new Set(blockedIds.concat([blockedNoteId])),
-                  ).slice(-100);
-                  $.setdata(JSON.stringify(blockedIds), "xhs.blocked_note_ids");
-                  logDebug(`[Detail] cached blocked note id: ${blockedNoteId}`);
-                }
-                for (const n of [note, note?.note]) {
-                  if (!n || typeof n !== "object") {
-                    continue;
-                  }
-                  delete n.images_list;
-                  delete n.image_list;
-                  delete n.video;
-                  delete n.comment_list;
-                  delete n.hash_tag;
-                  delete n.tag_list;
-                  delete n.interact_info;
-                  delete n.widgets_groups;
-                  delete n.goods_info;
-                  if (typeof n.desc === "string" || n.desc === undefined) {
-                    n.desc = hardBlockMsg;
-                  }
-                }
-              } else {
-                logInfo(
-                  `[Detail] Marked (Match: ${regex.source}): ${contentToMatch.substring(0, 50)}...`,
-                );
-                // 软标记：像 comment_regex 一样把 desc 替换成命中提示，笔记
-                // 其余内容（图片/作者/标题）保持正常展示，避免白屏。
-                const hitMsg = `命中xhs_des_regex:${regex.source}`;
-                if (note && typeof note.desc === "string") {
-                  note.desc = hitMsg;
-                }
-                if (note?.note && typeof note.note.desc === "string") {
-                  note.note.desc = hitMsg;
-                }
-              }
-              break;
-            }
-          }
-        }
+        processDetailNote(note, descRegexes, "Detail");
       }
     }
   }
 }
 
-// 详情预加载过滤 (preload_map 结构: data.preload_map[note_id] = { desc, type, ... })
+// 详情预加载处理 (preload_map 结构: data.preload_map[note_id] = { desc, title, ... })
+// 9.61 实测修复：首页列表项 desc 常为空，首页流过滤不到正文关键词；若 preload 把命中笔记
+// 从 map 里 delete 掉，就会出现「卡片留在首页但点不开」。改为保留条目并原地做与详情页
+// 一致的软标记或硬屏蔽骨架化，点开后正常展示提示骨架，同时联动评论与未曝光上报。
 if (url.includes("/note/detailfeed/preload")) {
   const descRegexes = getCachedRegexes(
     "xhs.des_regex_cache",
@@ -1059,16 +1080,7 @@ if (url.includes("/note/detailfeed/preload")) {
   if (descRegexes.length > 0 && obj.data?.preload_map) {
     for (const noteId of Object.keys(obj.data.preload_map)) {
       const note = obj.data.preload_map[noteId];
-      const desc = note?.desc || "";
-      for (const regex of descRegexes) {
-        if (regex.test(desc)) {
-          logDebug(
-            `[Preload] Filtered (${regex.source}): ${desc.substring(0, 50)}...`,
-          );
-          delete obj.data.preload_map[noteId];
-          break;
-        }
-      }
+      processDetailNote(note, descRegexes, "Preload", noteId);
     }
   }
 }

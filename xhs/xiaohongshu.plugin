@@ -1,11 +1,11 @@
 #!name=小红书Plus
-#!desc=如果还有广告直连，必须重装清除cache\n一定参照默认格式\n 1.增加4个regex筛选和1个信息等级筛选\n 2.添加推荐页热点删除\n 3.添加推荐页live删除\n 4.新增对detailfeed/preload的判断，如果你点不开某个卡片，就说明被屏蔽了\n 5.新增无痕模式开关（不产生浏览/播放记录，借鉴PiliNara）\n 6.解除“作者禁止下载”（改写function_switch.image_download）\n 7.解除“作者禁止复制”（补回note_text_press_options.copy）
+#!desc=如果还有广告直连，必须重装清除cache\n一定参照默认格式\n 1.增加4个regex筛选和1个信息等级筛选\n 2.添加推荐页热点删除\n 3.添加推荐页live删除\n 4.预加载命中词改为骨架/软标记展示（修复卡片点不开，9.61实测验证）\n 5.新增无痕模式开关（不产生浏览/播放记录，借鉴PiliNara）\n 6.解除“作者禁止下载”（改写function_switch.image_download）\n 7.解除“作者禁止复制”（补回note_text_press_options.copy）\n 8.新增移除搜索页AI总结卡开关，拦截联想词与搜索活动Banner
 #!author=奶思[https://github.com/fmz200], Leo
 #!icon=https://raw.githubusercontent.com/luestr/IconResource/main/App_icon/120px/RedPaper.png
 #!homepage=https://github.com/Sheldontao/Scripts
 #!raw-url=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xiaohongshu.plugin
 #!loon_version = 3.5.1(983)
-#!date = 2026-12-26 17:57:40
+#!date = 2026-12-28 14:34:24
 
 
 [Argument]
@@ -21,6 +21,7 @@ xhs_incognito_extra = switch, false, tag=无痕增强（设备信号与广告追
 xhs_image_quality = select, "high", "original", tag=画质增强模式, desc=high=高像素输出(默认)，original=原始分辨率PNG(体积大)
 xhs_hard_block = switch, false, tag=命中详情正则删除内容, desc=关(默认)=详情页命中xhs_des_regex时仅替换描述为命中提示；开=删除图片/视频/评论等内容仅保留标题作者与已硬屏蔽提示，并上报未曝光
 
+xhs_search_ai_card = switch, true, tag=移除搜索页AI总结卡, desc=开(默认)=删除搜索结果页顶部AI总结/点点问答卡片（onebox）；关=保留AI总结
 xhs_search_des_regex = input, "["一个正则表达式"]",tag=搜索描述正则
 xhs_search_nickname_regex = input, "["中介","看房","租房","好房","探房","管家","房东直租","公寓","房.*产","住宿","寻房","找房"]",tag=搜索用户名正则
 xhs_loglevel = select, "WARNING", "DEBUG", "INFO", "ERROR", tag=日志级别
@@ -44,10 +45,12 @@ request if ${url} ~= /^https?:\/\/www\.(xiaohongshu|rnote)\.com\/api\/marketing\
 request if ${url} ~= /^https?:\/\/(edith|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/(guide\/user_banner|note\/guide|ads\/resource|hey\/\w+\/hey_gallery)/i then reject_dict(200)
 
 # --- 搜索页净化 ---
-response if ${url} ~= /^https:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/banner_list$/i then response.json.jq(`.data = {}`)
-response if ${url} ~= /^https:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/hot_list$/i then response.json.jq(`.data.items = []`)
-response if ${url} ~= /^https?:\/\/(so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/hint/i then response.json.jq(`.data.hint_words = []`)
-response if ${url} ~= /^https?:\/\/(so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/trending/i then response.json.jq(`del(.data.data)`)
+# 9.61 实测：联想词已迁至 search/recommend（data.items），与旧 search/hint 一并拒绝；(?:\?|$) 避免误伤 recommend_prefetch
+request if ${url} ~= /^https?:\/\/(so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/(hint|recommend)(?:\?|$)/i then reject_dict(200)
+# 9.61 实测：落地活动Banner（如年度诗篇）走 /search/banner 而非 banner_list，直接拒绝不留空骨架
+request if ${url} ~= /^https?:\/\/(so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/banner(?:_list)?(?:\?|$)/i then reject_dict(200)
+response if ${url} ~= /^https:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/hot_list(?:\?|$)/i then response.json.jq(`.data = {}`)
+response if ${url} ~= /^https?:\/\/(so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/trending(?:\?|$)/i then response.json.jq(`.data = {}`)
 
 # --- 整体配置 (包含开屏、皮肤、侧边栏新年配置清理) ---
 response if ${url} ~= /^https?:\/\/edith\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/system_service\/config/i then response.json.jq(`.data.configs |= with_entries(select(.key | (ascii_downcase | contains("splash") or contains("cny") or contains("theme") or contains("loading_img")) | not))`)
@@ -96,7 +99,7 @@ response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/
 response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/homefeed/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_des_regex}, ${xhs_nickname_regex}, ${xhs_counts_threshold}, ${xhs_comment_like_ratio_threshold}, ${xhs_loglevel}}) with tag="小红书首页流regex过滤", requires_body=true
 
 # 搜索页
-response if ${url} ~= /^https?:\/\/(?:so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/notes/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_search_des_regex}, ${xhs_search_nickname_regex}, ${xhs_comment_like_ratio_threshold}, ${xhs_general_comment_like_ratio_threshold}, ${xhs_general_counts_threshold}, ${xhs_loglevel}}) with tag="小红书搜索页", requires_body=true
+response if ${url} ~= /^https?:\/\/(?:so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/notes/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_search_ai_card}, ${xhs_search_des_regex}, ${xhs_search_nickname_regex}, ${xhs_comment_like_ratio_threshold}, ${xhs_general_comment_like_ratio_threshold}, ${xhs_general_counts_threshold}, ${xhs_loglevel}}) with tag="小红书搜索页", requires_body=true
 
 # 实况、图片、视频水印
 response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note(\/imagefeed|\/live_photo\/save|\/feed|\/videofeed\?)/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/xhs/xhs.js", {${xhs_des_regex}, ${xhs_image_quality}, ${xhs_hard_block}, ${xhs_loglevel}}) with tag="图片水印视频水印", requires_body=true
