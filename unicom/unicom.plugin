@@ -12,12 +12,13 @@
 #   - Surge Map Local（4 个 base64 PNG）→ Loon 新版 Rewrite response.body.mock("png", ..., 200, true)
 #   - Surge [Script] → Loon 3.5.1 (983)+ 新版 Script 表达式；[Argument] 以插件对象形式传入 $argument
 #   - 脚本本地化并适配：$argument 兼容对象形式；unicom_sign.js 的 $httpClient timeout 20s → 20000ms
-#   - unicom_sign.js 内置余额到期提醒（Loon「脚本 → Local Scripts」添加 12:00 Cron 开启，参数 RemindOnly=true；手动测试用 RemindOnly=true&ForceNotify=true）
+#   - unicom_sign.js 内置余额到期提醒：插件内 12:00 Cron 由 [Argument] 开关 RemindOnly 控制（enable=${RemindOnly}，默认开启）；手动测试可在脚本参数用 RemindOnly=true&ForceNotify=true
 #   - 所有开关仍可在 App 内「我的 → 我的订单旁 → 净化设置」修改（App 内保存优先于此处参数）
 
 [Argument]
 EnableSign = switch,true,tag=启用每日自动签到
 SignCapture = switch,true,tag=抓取签到凭证,desc=抓完所有账号后可关闭
+RemindOnly = switch,true,tag=中午12点余额到期提醒,desc=到期前2天/前1天/当天12:00提醒（红包≥1元、本月到期积分≥100分才提醒）
 HideNearbyTab = switch,true,tag=隐藏首页「附近 闪送」
 HideHomeTabs = switch,true,tag=隐藏首页购物频道栏
 HideHomeFeed = switch,true,tag=隐藏首页底部推荐流与兜底卡片
@@ -50,7 +51,8 @@ request if ${url} ~= /^https:\/\/img\.client\.10010\.com\/unicompure\/(save|rese
 request if ${url} ~= /^https:\/\/(loginxx\.10010\.com\/mobileService\/onLine\.htm|act\.10010\.com\/SigninApp\/convert\/getTelephone|activity\.10010\.com\/sixPalaceGridTurntableLottery\/signin\/(getIntegral|getContinuous))(\?|$)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom_sign.js?v=1.0.6-loon.4", {${EnableSign}, ${SignCapture}}) with tag="Unicom-Sign-Capture", timeout=15, requires_body=true
 # 每日多账号自动签到（原 Unicom-Sign-Task；wake-system 为 Surge 专有项，Loon 无对应项）
 cron "15 8 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom_sign.js?v=1.0.6-loon.4", {${EnableSign}, ${SignCapture}}) with tag="Unicom-Sign-Task", timeout=120
-# 注：12:00 到期提醒脚本不在插件里放 cron，由用户在 Loon「脚本 → Local Scripts」开启（参数 RemindOnly=true），开关完全跟随脚本页 Enable。
+# 中午 12 点余额到期提醒（由上方插件参数 RemindOnly 开关控制 enable，默认开启）
+cron "0 12 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom_sign.js?v=1.0.6-loon.4", {${RemindOnly}}) with tag="联通-余额到期提醒", timeout=60, enable=${RemindOnly}
 
 [MITM]
 hostname = m.client.10010.com, img.client.10010.com, activity.10010.com, act.10010.com, loginxx.10010.com
