@@ -288,7 +288,8 @@ async function pmTask() {
 if (pmIsResponse) {
   try {
     const obj = JSON.parse($response.body || '{}');
-    const code = obj && obj.result && obj.result.inviteCode;
+    // 真机 App 响应为裸对象 {inviteCode:...}，部分请求为 {retcode,result:{inviteCode:...}} 包装格式
+    const code = obj && ((obj.result && obj.result.inviteCode) || obj.inviteCode);
     if (code && $persistentStore.read(PM_INVITER) !== code) {
       $persistentStore.write(String(code), PM_INVITER);
       pmNotify('邀请码已保存', '允许绑定邀请人的账号会在任务中自动回填');

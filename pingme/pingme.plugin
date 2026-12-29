@@ -20,11 +20,11 @@ policy = input,"",type=string,tag=指定出口策略,desc=留空跟随默认路�
 
 [Script]
 # 抓取账号参数（原 QX script-request-header）
-request if ${url} ~= /^https:\/\/api\.pingmeapp\.net\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/pingme/pingme.js?v=1.0.1-loon.1") with tag="PingMe-CK抓取", timeout=20, requires_body=false
+request if ${url} ~= /^https:\/\/api\.pingmeapp\.net\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/pingme/pingme.js?v=1.0.1-loon.2") with tag="PingMe-CK抓取", timeout=20, requires_body=false
 # 保存邀请码（原 QX script-response-body）
-response if ${url} ~= /^https:\/\/api\.pingmeapp\.net\/app\/getInviteCode/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/pingme/pingme.js?v=1.0.1-loon.1") with tag="PingMe-邀请码", timeout=20, requires_body=true
+response if ${url} ~= /^https:\/\/api\.pingmeapp\.net\/app\/getInviteCode/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/pingme/pingme.js?v=1.0.1-loon.2") with tag="PingMe-邀请码", timeout=20, requires_body=true
 # 每日签到与 5 次视频奖励（原 QX task_local：25 8 * * *，tag=PingMe签到与5次视频）
-cron "25 8 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/pingme/pingme.js?v=1.0.1-loon.1", {${policy}}) with tag="PingMe签到与5次视频", timeout=900, enable=${enabled}
+cron "25 8 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/pingme/pingme.js?v=1.0.1-loon.2", {${policy}}) with tag="PingMe签到与5次视频", timeout=900, enable=${enabled}
 
 [MITM]
 hostname = api.pingmeapp.net
