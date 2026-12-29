@@ -1,0 +1,30 @@
+#!name = 拼多多打卡
+#!desc = 自动抓取拼多多登录凭证，每日打卡签到与消费券点亮。安装后进入「百亿补贴会员打卡页」一次获取 CK，消费券页打开一次获取点亮参数。
+#!author = TG@ZenMoFiShi
+#!homepage = https://github.com/Sheldontao/Scripts
+#!icon = https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/eb/2a/b4/eb2ab478-e2b2-4c85-a238-47cacea5ff80/AppIcon-0-0-1x_U007emarketing-0-8-0-0-85-220.png/104x104bb.jpg
+#!loon_version = 3.5.1(983)
+#!date = 2026-12-30
+#!tag = 签到,拼多多
+# 转换自 ZenmoFeiShi/Qx pdddk.snippet + pdddk.js v1.2.0（https://github.com/ZenmoFeiShi/Qx）
+# Loon 适配说明：
+#   - QX 3 条 script-request-header → Loon request 脚本（requires_body=false，抓到凭证后透传不改请求）
+#   - QX task_local 18 8 * * * → Loon cron "18 8 * * *"（去掉作者设备绑定 require-devices；timeout=600 秒覆盖最长 55s 浏览任务与重试）
+#   - 脚本引用本仓库 loon/pdd/pdddk.js（$prefs/$task/$notify 已适配为 Loon $persistentStore/$httpClient/$notification）
+# 使用方法：开启 Loon MITM（插件已带 3 个域名）；打开拼多多「百亿补贴会员打卡页」加载一次，弹出「CK 获取成功」即可；
+#          消费券点亮需再打开一次「百亿补贴 → 消费券」页获取入口参数。脚本参数存于本机存储 pdd_qx_state_v1。
+
+[Argument]
+enabled = switch,true,tag=每日自动打卡,desc=每天 08:18 自动打卡与消费券点亮（关闭只停定时任务，不影响抓 CK）
+policy = input,"",type=string,tag=指定出口策略,desc=留空跟随默认路由；可填策略组/节点名，或填 DIRECT 强制直连
+
+[Script]
+# 抓取登录凭证（原 QX script-request-header，三条正则与上游一致）
+request if ${url} ~= /^https:\/\/m\.pinduoduo\.net\// then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/pdd/pdddk.js?v=1.2.0-loon.1") with tag="拼多多打卡-CK抓取", timeout=15, requires_body=false
+request if ${url} ~= /^https:\/\/api\.pinduoduo\.com\/api\// then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/pdd/pdddk.js?v=1.2.0-loon.1") with tag="拼多多打卡-CK抓取", timeout=15, requires_body=false
+request if ${url} ~= /^https:\/\/mobile\.yangkeduo\.com\// then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/pdd/pdddk.js?v=1.2.0-loon.1") with tag="拼多多打卡-CK抓取", timeout=15, requires_body=false
+# 每日签到打卡与消费券点亮（原 QX task_local：18 8 * * *）
+cron "18 8 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/pdd/pdddk.js?v=1.2.0-loon.1", {${policy}}) with tag="拼多多打卡", timeout=600, enable=${enabled}
+
+[MITM]
+hostname = m.pinduoduo.net, api.pinduoduo.com, mobile.yangkeduo.com

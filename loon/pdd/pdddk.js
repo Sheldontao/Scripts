@@ -1,12 +1,10 @@
-// 转换自 ZenmoFeiShi/Qx pdddk.js v1.2.0（2026-12-21）https://github.com/ZenmoFeiShi/Qx
-// 适配 Egern JavaScript API：
-//   $prefs.valueForKey/setValueForKey -> ctx.storage.get/set（键 pdd_qx_state_v1 不变）
-//   $notify(t, b)                    -> ctx.notify({ title, subtitle, body })
-//   $task.fetch({url,method,headers,body}) -> ctx.http.post/get（timeout 毫秒 20000，credentials: 'omit'）
-//   $request.headers                 -> ctx.request.headers（Headers 对象，用 .get() 大小写无关读取）
-//   入口判断                         -> ctx.request 存在走抓 CK（return 透传不改请求），否则执行定时签到+点亮
-
-let __ctx = null;
+// 拼多多打卡（自动获取 CK + 每日签到 + 消费券点亮）— Loon 版
+// 转换自 ZenmoFeiShi/Qx pdddk.js v1.2.0（2026-12-21，作者 TG@ZenMoFiShi）https://github.com/ZenmoFeiShi/Qx
+// Loon 适配：
+//   - $prefs.valueForKey/setValueForKey -> $persistentStore.read/write（注意 Loon write 参数顺序为 value, key；存储键 pdd_qx_state_v1 不变）
+//   - $notify -> $notification.post
+//   - $task.fetch -> $httpClient.get/post（timeout 20 秒，单位毫秒；'auto-cookie': false 防止额外串入浏览器 Cookie；支持可选 policy 指定出口）
+//   - 请求头脚本：捕获凭证后 $done({}) 原样透传；定时任务：执行打卡与消费券点亮（建议 timeout >= 300 秒）
 const PDD_NAME = "拼多多打卡";
 const PDD_STATE_KEY = "pdd_qx_state_v1";
 const PDD_API_BASE = "https://m.pinduoduo.net/proxy/api/api";
@@ -14,9 +12,8 @@ const PDD_DEFAULT_UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 27_2_1 like Mac OS X)
 const PDD_PAGE_URL = "https://m.pinduoduo.net/tandy_vase.html?__rp_name=xbrand_points_landing&_pdd_fs=1&_pdd_tc=ffffff&_pdd_sbs=1&access_from=home&anchor_module=point_sign_module";
 
 function pddHeader(headers, name) {
-    if (!headers) return "";
-    if (typeof headers.get === "function") return String(headers.get(name) || "");
-    const keys = Object.keys(headers);
+    if (headers && typeof headers.get === "function") return String(headers.get(name) || "");
+    const keys = Object.keys(headers || {});
     const target = String(name).toLowerCase();
     for (let i = 0; i < keys.length; i++) {
         if (keys[i].toLowerCase() === target) return String(headers[keys[i]] || "");
@@ -26,7 +23,7 @@ function pddHeader(headers, name) {
 
 function pddLoad() {
     try {
-        const raw = __ctx.storage.get(PDD_STATE_KEY);
+        const raw = $persistentStore.read(PDD_STATE_KEY);
         const obj = JSON.parse(raw || "{}");
         return obj && typeof obj === "object" ? obj : {};
     } catch (e) {
@@ -35,11 +32,11 @@ function pddLoad() {
 }
 
 function pddSave(state) {
-    __ctx.storage.set(PDD_STATE_KEY, JSON.stringify(state));
+    $persistentStore.write(JSON.stringify(state), PDD_STATE_KEY);
 }
 
 function pddNotify(title, body) {
-    __ctx.notify({ title: PDD_NAME, subtitle: title || "", body: body || "", sound: false });
+    $notification.post(PDD_NAME, title || "", body || "");
 }
 
 function pddLog(text) {
@@ -239,7 +236,52 @@ function pddEtagOf(st) {
     return st.etag || (st.cookies && (st.cookies.ETag || st.cookies.etag)) || "";
 }
 
-async function pddPost(st, path, payload) {
+function pddPolicyNode() {
+    let raw = (typeof $argument !== "undefined") ? $argument : null;
+    if (!raw) return "";
+    if (typeof raw === "string") {
+        const s = raw.trim();
+        if (s.indexOf("=") >= 0) {
+            const m = s.match(/(?:^|&)policy=([^&]*)/);
+            return m ? decodeURIComponent(m[1]).trim() : "";
+        }
+        return s;
+    }
+    if (typeof raw === "object" && raw.policy !== undefined && raw.policy !== null) {
+        return String(raw.policy).trim();
+    }
+    return "";
+}
+
+function pddFetchLoon(opts) {
+    const req = {
+        url: opts.url,
+        method: opts.method || "GET",
+        headers: opts.headers || {},
+        timeout: 20000,
+        "auto-cookie": false
+    };
+    if (opts.body !== undefined && opts.body !== null) req.body = opts.body;
+    const node = pddPolicyNode();
+    if (node) req.node = /^direct$/i.test(node) ? "DIRECT" : node;
+    return new Promise((resolve, reject) => {
+        const cb = (err, resp, data) => {
+            if (err && (!resp || !(resp.status || resp.statusCode))) {
+                reject(err instanceof Error ? err : new Error(String((err && err.message) || err)));
+                return;
+            }
+            resolve({
+                statusCode: (resp && (resp.status || resp.statusCode)) || 0,
+                body: data === undefined || data === null ? "" : String(data),
+                headers: (resp && resp.headers) || {}
+            });
+        };
+        if (req.method === "GET") $httpClient.get(req, cb);
+        else $httpClient.post(req, cb);
+    });
+}
+
+function pddPost(st, path, payload) {
     const url = PDD_API_BASE + path + (path.indexOf("?") >= 0 ? "&" : "?") + "pdduid=" + encodeURIComponent(st.uid || "0");
     const headers = {
         "Accept": "application/json, text/plain, */*",
@@ -254,16 +296,33 @@ async function pddPost(st, path, payload) {
     if (st.antiToken) headers["anti-token"] = st.antiToken;
     const etag = pddEtagOf(st);
     if (etag) headers["ETag"] = etag;
-    const res = await __ctx.http.post(url, {
+    const opts = {
+        url: url,
+        method: "POST",
         headers: headers,
-        body: JSON.stringify(payload || {}),
-        timeout: 20000,
-        credentials: "omit"
+        body: JSON.stringify(payload || {})
+    };
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            reject(new Error("请求超时"));
+        }, 20000);
+        pddFetchLoon(opts).then(res => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            let json = null;
+            try { json = JSON.parse((res && res.body) || ""); } catch (e) { json = null; }
+            resolve({ status: res && res.statusCode, json: json, body: (res && res.body) || "" });
+        }, err => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error(pddError(err)));
+        });
     });
-    const text = await res.text();
-    let json = null;
-    try { json = JSON.parse(text); } catch (e) { json = null; }
-    return { status: res.status, json: json, body: text };
 }
 
 function pddRespCode(json) {
@@ -483,7 +542,7 @@ function pddLightPayload(st, extra, enc) {
     return Object.assign(body, extra || {});
 }
 
-async function pddFetchPage(url, st) {
+function pddFetchPage(url, st) {
     const headers = {
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "zh-CN,zh-Hans;q=0.9",
@@ -493,12 +552,25 @@ async function pddFetchPage(url, st) {
     };
     const pageEtag = pddEtagOf(st);
     if (pageEtag) headers["ETag"] = pageEtag;
-    const res = await __ctx.http.get(url, {
-        headers: headers,
-        timeout: 20000,
-        credentials: "omit"
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (settled) return;
+            settled = true;
+            reject(new Error("请求超时"));
+        }, 20000);
+        pddFetchLoon({ url: url, method: "GET", headers: headers }).then(res => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve({ status: res && res.statusCode, body: (res && res.body) || "" });
+        }, err => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error(pddError(err)));
+        });
     });
-    return { status: res.status, body: await res.text() };
 }
 
 function pddExtractLightEncrypt(html) {
@@ -785,21 +857,20 @@ function pddToday() {
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 }
 
+const pddIsRequest = typeof $request !== "undefined" && $request !== null;
 
-export default async function (ctx) {
-    __ctx = ctx;
-    if (ctx.request) {
-        try {
-            pddCaptureRequest({ url: ctx.request.url, headers: ctx.request.headers });
-        } catch (e) {
-            pddLog("hook 异常：" + pddError(e));
-        }
-        return;
-    }
+if (pddIsRequest) {
     try {
-        await pddCron();
+        pddCaptureRequest($request);
     } catch (e) {
+        pddLog("hook 异常：" + pddError(e));
+    }
+    $done({});
+} else {
+    pddCron().catch(e => {
         pddLog("cron 异常：" + pddError(e));
         pddNotify("打卡异常", pddError(e));
-    }
+    }).then(() => {
+        if (typeof $done === "function") $done({});
+    });
 }
