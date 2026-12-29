@@ -1,0 +1,30 @@
+#!name = WeTalk 签到+视频奖励
+#!desc = WeTalk 每日签到与 5 次视频奖励，自动抓取账号 CK 与邀请码并回填
+#!author = TG@ZenMoFiShi
+#!homepage = https://github.com/Sheldontao/Scripts
+#!icon = https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/45/e6/49/45e64994-7147-60c8-6e7a-9c35f15afd20/AppIcon-WeTalk-1x_U007emarketing-0-5-0-sRGB-85-220-0.png/104x104bb.jpg
+#!loon_version = 3.5.1(983)
+#!date = 2026-12-29
+#!tag = 签到,WeTalk
+# 转换自 ZenmoFeiShi/Qx wetalk.js v1.0.1（https://github.com/ZenmoFeiShi/Qx）
+# Loon 适配说明：
+#   - QX script-request-header → Loon request 脚本（requires_body=false）
+#   - QX script-response-body → Loon response 脚本（requires_body=true；Loon 请求脚本与响应脚本不互斥，同一请求均可执行）
+#   - QX 55 8 * * * cron → Loon cron "55 8 * * *"（去掉 require-devices 绑定，timeout 单位秒，设为 900 以覆盖 5×30s 间隔及多账号）
+#   - 脚本引用本仓库 wetalk/wetalk.js（已把 $task.fetch/$prefs/$notify 适配为 Loon $httpClient/$persistentStore/$notification，兼容裸/包装两种邀请码响应）
+# 使用方法：安装后在 WeTalk App「我的」页打开一次触发余额/资料加载以抓取 CK；已抓取后会静默更新。
+
+[Argument]
+enabled = switch,true,tag=每日自动任务,desc=每天 8:55 执行签到与 5 次视频奖励（不影响 CK 抓取）
+policy = input,"",type=string,tag=指定出口策略,desc=留空跟随默认路由；可填策略组/节点名，或填 DIRECT 强制直连
+
+[Script]
+# 抓取账号参数（原 QX script-request-header）
+request if ${url} ~= /^https:\/\/api\.wetalkapp\.com\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/wetalk/wetalk.js?v=1.0.1-loon.1") with tag="WeTalk-CK抓取", timeout=20, requires_body=false
+# 保存邀请码（原 QX script-response-body）
+response if ${url} ~= /^https:\/\/api\.wetalkapp\.com\/app\/getInviteCode/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/wetalk/wetalk.js?v=1.0.1-loon.1") with tag="WeTalk-邀请码", timeout=20, requires_body=true
+# 每日签到与 5 次视频奖励（原 QX 55 8 * * *，tag=WeTalk签到与5次视频）
+cron "55 8 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/wetalk/wetalk.js?v=1.0.1-loon.1", {${policy}}) with tag="WeTalk签到与5次视频", timeout=900, enable=${enabled}
+
+[MITM]
+hostname = api.wetalkapp.com
