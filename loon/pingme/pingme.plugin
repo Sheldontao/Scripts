@@ -11,7 +11,7 @@
 #   - QX script-request-header → Loon request 脚本（requires_body=false）
 #   - QX script-response-body → Loon response 脚本（requires_body=true；Loon 请求脚本与响应脚本不互斥，同一请求均可执行）
 #   - QX task_local 25 8 * * * → Loon cron "25 8 * * *"（去掉 require-devices 绑定，timeout 单位秒，设为 900 以覆盖 5×30s 间隔及多账号）
-#   - 脚本引用本仓库 pingme/pingme.js（已把 $task.fetch/$prefs/$notify 适配为 Loon $httpClient/$persistentStore/$notification）
+#   - 脚本引用本仓库 loon/pingme/pingme.js（已把 $task.fetch/$prefs/$notify 适配为 Loon $httpClient/$persistentStore/$notification）
 # 使用方法：安装后在 PingMe App「我的」页打开一次触发余额/资料加载以抓取 CK；已抓取后会静默更新。
 
 [Argument]
@@ -20,11 +20,11 @@ policy = input,"",type=string,tag=指定出口策略,desc=留空跟随默认路�
 
 [Script]
 # 抓取账号参数（原 QX script-request-header）
-request if ${url} ~= /^https:\/\/api\.pingmeapp\.net\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/pingme/pingme.js?v=1.0.1-loon.2") with tag="PingMe-CK抓取", timeout=20, requires_body=false
+request if ${url} ~= /^https:\/\/api\.pingmeapp\.net\/app\/(queryBalanceAndBonus|getProfile|getInviteCode|queryInviteInfo)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/pingme/pingme.js?v=1.0.1-loon.2") with tag="PingMe-CK抓取", timeout=20, requires_body=false
 # 保存邀请码（原 QX script-response-body）
-response if ${url} ~= /^https:\/\/api\.pingmeapp\.net\/app\/getInviteCode/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/pingme/pingme.js?v=1.0.1-loon.2") with tag="PingMe-邀请码", timeout=20, requires_body=true
+response if ${url} ~= /^https:\/\/api\.pingmeapp\.net\/app\/getInviteCode/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/pingme/pingme.js?v=1.0.1-loon.2") with tag="PingMe-邀请码", timeout=20, requires_body=true
 # 每日签到与 5 次视频奖励（原 QX task_local：25 8 * * *，tag=PingMe签到与5次视频）
-cron "25 8 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/pingme/pingme.js?v=1.0.1-loon.2", {${policy}}) with tag="PingMe签到与5次视频", timeout=900, enable=${enabled}
+cron "25 8 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/pingme/pingme.js?v=1.0.1-loon.2", {${policy}}) with tag="PingMe签到与5次视频", timeout=900, enable=${enabled}
 
 [MITM]
 hostname = api.pingmeapp.net

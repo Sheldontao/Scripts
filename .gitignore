@@ -11,8 +11,8 @@ hutao_sign.js
 docs/*
 
 # xhs whitelist
-xhs/*
-!xhs/xhs.js
-!xhs/xiaohongshu.plugin
-!xhs/Readme.md
-!xhs/adguard_xiaohongshu_filter.txt
+loon/xhs/*
+!loon/xhs/xhs.js
+!loon/xhs/xiaohongshu.plugin
+!loon/xhs/Readme.md
+!loon/xhs/adguard_xiaohongshu_filter.txt
