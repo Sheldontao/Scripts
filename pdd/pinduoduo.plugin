@@ -6,7 +6,7 @@
 #!loon_version = 3.5.1(978)
 #!date = 2026-12-29
 # 转换自 ZenmoFeiShi/Qx Pinduoduo.snippet + Pinduoduo.js (2026-11-04, 作者 怎么肥事)
-# 语法：Loon 3.5.1 (978)+ 新版 Rewrite 表达式；三条 response.json.jq 与 Egern 版 pinduoduo.yaml 逻辑一致
+# 语法：Loon 3.5.1 (978)+ 新版 Rewrite 表达式（Egern 可直接兼容引用本插件）；三条 response.json.jq 由 Pinduoduo.js 转换而来
 
 [Rule]
 # titan 域名拦截（原 QX host reject）
