@@ -47,7 +47,7 @@ function toBool(v) {
 }
 
 function parseArgs(raw) {
-  const opts = { enable: true, capture: true, remindOnly: false, forceNotify: false };
+  const opts = { enable: true, capture: true, remind: true, remindOnly: false, forceNotify: false };
   if (typeof raw !== "string" || !raw.trim()) return opts;
   raw.split("&").forEach((pair) => {
     const idx = pair.indexOf("=");
@@ -57,7 +57,8 @@ function parseArgs(raw) {
     if (v === null) return;
     if (k === "enable" || k === "enablesign") opts.enable = v;
     else if (k === "capture" || k === "signcapture") opts.capture = v;
-    else if (k === "remindonly" || k === "remind") opts.remindOnly = v;
+    else if (k === "remindonly") opts.remindOnly = v;
+    else if (k === "remind" || k === "enableremind") opts.remind = v;
     else if (k === "forcenotify" || k === "force") opts.forceNotify = v;
   });
   return opts;
@@ -87,8 +88,10 @@ function loadConfig() {
       if (isPlainObj(saved)) {
         const en = toBool(saved.EnableSign);
         const cap = toBool(saved.SignCapture);
+        const rem = toBool(saved.EnableRemind);
         if (en !== null) cfg.enable = en;
         if (cap !== null) cfg.capture = cap;
+        if (rem !== null) cfg.remind = rem;
       }
     }
   } catch (e) {}
@@ -820,8 +823,12 @@ const CAPTURE_URL_RE =
     return handleCapture(cfg);
   }
 
-  // 到期提醒专用模式（脚本页每日 12:00 定时任务传入 RemindOnly=true，手动测试可附加 ForceNotify=true）
+  // 到期提醒专用模式（插件每日 12:00 Cron 传入 RemindOnly=true，开关由 App 内净化设置 EnableRemind 控制）
   if (cfg.remindOnly) {
+    if (!cfg.remind && !cfg.forceNotify) {
+      console.log("[到期提醒] App 净化设置中「中午12点到期提醒」已关闭，跳过");
+      return $done();
+    }
     return await runExpiryReminder(cfg.forceNotify);
   }
 

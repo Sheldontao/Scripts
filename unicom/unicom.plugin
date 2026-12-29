@@ -10,23 +10,10 @@
 # Loon 适配：
 #   - Surge URL Rewrite `_ reject` → Loon 新版 Rewrite reject(404)
 #   - Surge Map Local（4 个 base64 PNG）→ Loon 新版 Rewrite response.body.mock("png", ..., 200, true)
-#   - Surge [Script] → Loon 3.5.1 (983)+ 新版 Script 表达式；[Argument] 以插件对象形式传入 $argument
-#   - 脚本本地化并适配：$argument 兼容对象形式；unicom_sign.js 的 $httpClient timeout 20s → 20000ms
-#   - unicom_sign.js 内置余额到期提醒：插件内 12:00 Cron 由 [Argument] 开关 RemindOnly 控制（enable=${RemindOnly}，默认开启）；手动测试可在脚本参数用 RemindOnly=true&ForceNotify=true
-#   - 所有开关仍可在 App 内「我的 → 我的订单旁 → 净化设置」修改（App 内保存优先于此处参数）
-
-[Argument]
-EnableSign = switch,true,tag=启用每日自动签到
-SignCapture = switch,true,tag=抓取签到凭证,desc=抓完所有账号后可关闭
-RemindOnly = switch,true,tag=中午12点余额到期提醒,desc=到期前2天/前1天/当天12:00提醒（红包≥1元、本月到期积分≥100分才提醒）
-HideNearbyTab = switch,true,tag=隐藏首页「附近 闪送」
-HideHomeTabs = switch,true,tag=隐藏首页购物频道栏
-HideHomeFeed = switch,true,tag=隐藏首页底部推荐流与兜底卡片
-HideReminder = switch,false,tag=隐藏首页全部服务提醒,desc=默认关闭以保留真实流量余量提醒
-HideMyDevice = switch,true,tag=隐藏「我的设备」卡片
-HideMyPoints = switch,true,tag=隐藏「到期积分」卡片
-HideMyWallet = switch,true,tag=隐藏「我的钱包」卡片
-HideMyGrid = switch,true,tag=隐藏「我的」页底部两排推广图标
+#   - Surge [Script] → Loon 3.5.1 (983)+ 新版 Script 表达式
+#   - 脚本本地化并适配：unicom_sign.js 的 $httpClient timeout 20s → 20000ms
+#   - 插件页不设参数（无 [Argument]）：净化、自动签到、凭证抓取、中午12点到期提醒全部在 App 内「我的 → 净化设置」面板统一管理
+#   - 中午12点到期提醒固定 Cron 触发，是否推送及起兑门槛（红包≥1元、到期积分≥100分、前2/1/0天）由 App 面板开关控制
 
 [Rule]
 # 广告 / 播放域名拦截
@@ -44,15 +31,15 @@ response if ${url} ~= /^https:\/\/img\.client\.10010\.com\/unicompure\/tab_kefu_
 
 [Script]
 # 去广告净化 + App 内设置面板（原 Unicom-Ad-Clean；Surge max-size=-1 在 Loon 无对应项）
-response if ${url} ~= /^https:\/\/(img\.client\.10010\.com\/(homejingxuan12|myinfo12)\/index\.html(\?|$)|m\.client\.10010\.com\/(mobileService\/customer\/(accountListData|getclientconfig)\.htm(\?|$)|mobileService\/activity\/homePopUpActivityNew\.htm(\?|$)|clientIndex\/api\/v1\/index\/(queryIndexCfig|queryIndexExclusiveOffers|queryOMO|queryIndexWaterfall)\/|clientIndex\/homefusion\/fuInter(\?|$)|clientIndex\/v1\/api\/(navHome|query517Active|serviceReminder)(\?|$)|mobileserviceNine\/api\/v1\/(index\/queryCfig|homeService\/getServiceHomeMarketingBits)(\?|$)|mobileserviceimportant\/customer\/querySmartServicekhd\.htm(\?|$)|getDataFromService\?.*methodType=topAdGet|search_service\/search\/searchScrollWord(\?|$)|clientMyPage\/v1\/api\/(getMyUnicomDate|newUserInfo|precisionKeyAndActivity|myPoints|aggregateFloorConfig|getDeviceInfo|myColorfulRingtone|myRecommend|copywritingAdvertisement|myWallet)(\?|$))|activity\.10010\.com\/activityRecharge2026\/pop\/queryPopInfo(\?|$))/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom-ad-clean.js?v=1.3.2-loon.1", {${EnableSign}, ${SignCapture}, ${HideNearbyTab}, ${HideHomeTabs}, ${HideHomeFeed}, ${HideReminder}, ${HideMyDevice}, ${HideMyPoints}, ${HideMyWallet}, ${HideMyGrid}}) with tag="Unicom-Ad-Clean", timeout=30, requires_body=true
+response if ${url} ~= /^https:\/\/(img\.client\.10010\.com\/(homejingxuan12|myinfo12)\/index\.html(\?|$)|m\.client\.10010\.com\/(mobileService\/customer\/(accountListData|getclientconfig)\.htm(\?|$)|mobileService\/activity\/homePopUpActivityNew\.htm(\?|$)|clientIndex\/api\/v1\/index\/(queryIndexCfig|queryIndexExclusiveOffers|queryOMO|queryIndexWaterfall)\/|clientIndex\/homefusion\/fuInter(\?|$)|clientIndex\/v1\/api\/(navHome|query517Active|serviceReminder)(\?|$)|mobileserviceNine\/api\/v1\/(index\/queryCfig|homeService\/getServiceHomeMarketingBits)(\?|$)|mobileserviceimportant\/customer\/querySmartServicekhd\.htm(\?|$)|getDataFromService\?.*methodType=topAdGet|search_service\/search\/searchScrollWord(\?|$)|clientMyPage\/v1\/api\/(getMyUnicomDate|newUserInfo|precisionKeyAndActivity|myPoints|aggregateFloorConfig|getDeviceInfo|myColorfulRingtone|myRecommend|copywritingAdvertisement|myWallet)(\?|$))|activity\.10010\.com\/activityRecharge2026\/pop\/queryPopInfo(\?|$))/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom-ad-clean.js?v=1.3.2-loon.3") with tag="Unicom-Ad-Clean", timeout=30, requires_body=true
 # 净化设置面板保存 / 重置 / 清空账号（原 Unicom-Pure-Settings）
-request if ${url} ~= /^https:\/\/img\.client\.10010\.com\/unicompure\/(save|reset|clear_sign)(\?|$)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom-ad-clean.js?v=1.3.2-loon.1", {${EnableSign}, ${SignCapture}, ${HideNearbyTab}, ${HideHomeTabs}, ${HideHomeFeed}, ${HideReminder}, ${HideMyDevice}, ${HideMyPoints}, ${HideMyWallet}, ${HideMyGrid}}) with tag="Unicom-Pure-Settings", timeout=10, requires_body=true
+request if ${url} ~= /^https:\/\/img\.client\.10010\.com\/unicompure\/(save|reset|clear_sign)(\?|$)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom-ad-clean.js?v=1.3.2-loon.3") with tag="Unicom-Pure-Settings", timeout=10, requires_body=true
 # 签到凭证抓取（原 Unicom-Sign-Capture；full-header-mode 为 Surge 专有项，Loon 默认提供 $request.headers）
-request if ${url} ~= /^https:\/\/(loginxx\.10010\.com\/mobileService\/onLine\.htm|act\.10010\.com\/SigninApp\/convert\/getTelephone|activity\.10010\.com\/sixPalaceGridTurntableLottery\/signin\/(getIntegral|getContinuous))(\?|$)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom_sign.js?v=1.0.6-loon.4", {${EnableSign}, ${SignCapture}}) with tag="Unicom-Sign-Capture", timeout=15, requires_body=true
+request if ${url} ~= /^https:\/\/(loginxx\.10010\.com\/mobileService\/onLine\.htm|act\.10010\.com\/SigninApp\/convert\/getTelephone|activity\.10010\.com\/sixPalaceGridTurntableLottery\/signin\/(getIntegral|getContinuous))(\?|$)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom_sign.js?v=1.0.6-loon.5") with tag="Unicom-Sign-Capture", timeout=15, requires_body=true
 # 每日多账号自动签到（原 Unicom-Sign-Task；wake-system 为 Surge 专有项，Loon 无对应项）
-cron "15 8 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom_sign.js?v=1.0.6-loon.4", {${EnableSign}, ${SignCapture}}) with tag="Unicom-Sign-Task", timeout=120
-# 中午 12 点余额到期提醒（由上方插件参数 RemindOnly 开关控制 enable，默认开启）
-cron "0 12 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom_sign.js?v=1.0.6-loon.4", {${RemindOnly}}) with tag="联通-余额到期提醒", timeout=60, enable=${RemindOnly}
+cron "15 8 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom_sign.js?v=1.0.6-loon.5") with tag="Unicom-Sign-Task", timeout=120
+# 中午 12 点余额到期提醒（开关在 App 内「净化设置 → 中午12点到期提醒」，默认开启）
+cron "0 12 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/unicom/unicom_sign.js?v=1.0.6-loon.5", "RemindOnly=true") with tag="联通-余额到期提醒", timeout=60
 
 [MITM]
 hostname = m.client.10010.com, img.client.10010.com, activity.10010.com, act.10010.com, loginxx.10010.com

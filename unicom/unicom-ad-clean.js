@@ -25,6 +25,7 @@ const DEFAULT_OPTS = {
   HideMyPoints: true,
   HideMyWallet: true,
   HideMyGrid: true,
+  EnableRemind: true,
 };
 
 const OPT_KEYS = Object.keys(DEFAULT_OPTS);
@@ -89,8 +90,8 @@ function normalizeArgString(arg) {
 
 const RAW_ARG_STR = normalizeArgString(typeof $argument === "undefined" ? null : $argument);
 const RAW_ARG_MAP = parseRawArgMap(RAW_ARG_STR);
-// Surge 通过字符串里的 WithSign=true 开启签到面板；Loon 插件对象参数无该键，对象形式视为启用
-const WITH_SIGN = RAW_ARG_MAP.WithSign !== undefined ? toBool(RAW_ARG_MAP.WithSign) === true : isPlainObj($argument);
+// App 内面板作为唯一设置入口，默认始终展示「签到与提醒」分组（仍允许显式 WithSign=false 关闭）
+const WITH_SIGN = RAW_ARG_MAP.WithSign !== undefined ? toBool(RAW_ARG_MAP.WithSign) === true : true;
 
 function readStoredSettings() {
   try {
@@ -190,7 +191,7 @@ function handleSettingsRequest(url) {
   }
 
   if (/\/unicompure\/reset(\?|$)/.test(url)) {
-    const defaults = parseArgs(RAW_ARG_STR);
+    const defaults = Object.assign({}, DEFAULT_OPTS);
     const res = writeStoredSettings(defaults);
     if (!res.ok) return $done(jsonResp(200, { ok: false, err: res.err }));
     return $done(jsonResp(200, { ok: true, opts: defaults }));
@@ -348,9 +349,10 @@ function cleanMyInfoHtml(html) {
     "]}" +
     "];" +
     "if(WITH_SIGN){" +
-    "GROUPS.push({title:'自动签到',isSign:true,items:[" +
+    "GROUPS.push({title:'签到与提醒',isSign:true,items:[" +
     "['EnableSign','启用自动签到']," +
-    "['SignCapture','抓取签到凭证']" +
+    "['SignCapture','抓取签到凭证']," +
+    "['EnableRemind','中午12点到期提醒']" +
     "]});" +
     "}" +
     "function syncBannerStyle(){" +
@@ -380,6 +382,7 @@ function cleanMyInfoHtml(html) {
     "}" +
     "if(grp.isSign){" +
     "rows+='<div class=\"up-row\"><span class=\"up-cnt\">已保存 <span id=\"up-sign-cnt\">'+signCount+'</span> 个账号</span><button id=\"up-clear-sign\" class=\"up-btn-mini\" type=\"button\">清空账号</button></div>';" +
+    "rows+='<div class=\"up-row\"><span class=\"up-cnt\">到期提醒：前2/1/0天12:00推送（红包≥1元、到期积分≥100分）</span></div>';" +
     "}" +
     "sections+='<div class=\"up-grp\">'+rows+'</div>';" +
     "}" +
