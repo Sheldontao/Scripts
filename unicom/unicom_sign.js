@@ -7,7 +7,10 @@
  *  - 自动执行新版 28 天话费红包每日签到（sixPalaceGridTurntableLottery/signin/daySign）
  *  - 自动检查并领取「月签有礼」（连续 3 个月额外红包奖励）
  *  - 自动查询最新连签进度、话费红包余额与当前积分
- *  - 通知附带话费红包提醒：到期金额（needexpNumber）+ 兑换起始线 1 元（每日 10-14 / 18-22 点限量抢兑）
+ *  - 到期提醒（RemindOnly=true，Loon 插件内每日 12:00 独立定时任务）：
+ *      窗口：到期日前 2 天（x-2）、前 1 天（x-1）、当天（x）中午 12:00 各提醒一次，其余日期静默不推送；
+ *      门槛：红包当前余额 ≥ 1 元（兑换起始线）才提醒，积分本月到期 ≥ 100 分才提醒；
+ *      去重：同一天同一台设备最多推送一次到期提醒通知。
  *  - 支持与「中国联通 · 净化与签到」App 内「净化设置」面板联动开关与清空账号
  */
 
@@ -43,7 +46,7 @@ function toBool(v) {
 }
 
 function parseArgs(raw) {
-  const opts = { enable: true, capture: true };
+  const opts = { enable: true, capture: true, remindOnly: false };
   if (typeof raw !== "string" || !raw.trim()) return opts;
   raw.split("&").forEach((pair) => {
     const idx = pair.indexOf("=");
@@ -53,6 +56,7 @@ function parseArgs(raw) {
     if (v === null) return;
     if (k === "enable" || k === "enablesign") opts.enable = v;
     else if (k === "capture" || k === "signcapture") opts.capture = v;
+    else if (k === "remindonly" || k === "remind") opts.remindOnly = v;
   });
   return opts;
 }
@@ -435,25 +439,228 @@ async function refreshSession(acc) {
   return { ok: false, reason: "未返回新 Cookie" };
 }
 
-// 话费红包提醒：到期金额取自 getTelephone 的 needexpNumber/month（H5 兑换页同款逻辑）；
-// 兑换起始线实测 1.00 元（1 元话费充值抵扣券，满 20 元可用），每日 10-14 点、18-22 点分时段限量抢兑。
-function buildRedPacketReminder(telData) {
-  if (!isPlainObj(telData)) return "";
-  const bal = parseFloat(telData.telephone);
-  const need = telData.needexpNumber;
-  const month = telData.month || "";
-  const needNum = parseFloat(need);
-  if (!isNaN(needNum) && needNum > 0) {
-    return `提醒：${month}月底有 ${need} 元话费红包到期，请尽快在签到页兑换话费券`;
+// ---------- 到期提醒（每天 12:00 RemindOnly 模式） ----------
+const REMIND_SENT_KEY = "UNICOM_SIGN_REMIND_SENT_V1";
+const RED_PACKET_MIN_CENTS = 100; // 话费红包兑换起始线：1.00 元（兑换 1 元话费充值抵扣券）
+const INTEGRAL_MIN_SCORE = 100;   // 积分提醒起始线：100 分（约 1 元）
+const REMIND_DAYS_BEFORE = [2, 1, 0]; // x-2、x-1、x 当天
+
+function beijingTodayDayStr() {
+  return new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function dayStrToMs(dayStr) {
+  const parts = String(dayStr).split("-").map(Number);
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return NaN;
+  return Date.UTC(parts[0], parts[1] - 1, parts[2]);
+}
+
+function lastDayOfMonthDayStr(y, m) {
+  // m 为 1-12
+  return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+}
+
+// 计算从今天到到期日的天数差：0 = 今天到期，1 = 明天到期，2 = 后天到期
+function daysUntilDay(expDay, todayDay) {
+  return (dayStrToMs(expDay) - dayStrToMs(todayDay)) / 86400000;
+}
+
+function relativeDayText(diffDays) {
+  if (diffDays === 0) return "今天";
+  if (diffDays === 1) return "明天";
+  if (diffDays === 2) return "后天";
+  return `${diffDays} 天后`;
+}
+
+function formatDayShort(dayStr) {
+  const parts = String(dayStr).split("-");
+  return `${Number(parts[1])}月${Number(parts[2])}日`;
+}
+
+// 话费红包明细（phoneDetails）按 FIFO 计算最早到期批次与当日剩余到期金额（分）
+function computeEarliestRedPacketBatch(records, todayStartMs) {
+  if (!Array.isArray(records) || !records.length) return null;
+  const chrono = records.slice().reverse(); // 接口返回最新在前，翻转为时间正序
+  const queue = [];
+  for (const r of chrono) {
+    if (!isPlainObj(r)) continue;
+    const cents = Math.round((parseFloat(r.booksNumber) || 0) * 100);
+    if (cents <= 0) continue;
+    if (String(r.books_oper_type) === "0") {
+      const day = String(r.end_time || "").slice(0, 10);
+      const ms = Date.parse(`${day}T23:59:59+08:00`);
+      if (!day || isNaN(ms)) continue;
+      queue.push({ day, ts: ms, cents });
+    } else if (String(r.books_oper_type) === "1") {
+      let spend = cents;
+      queue.sort((a, b) => a.ts - b.ts); // 先到期先消耗
+      for (let i = 0; i < queue.length && spend > 0; i++) {
+        if (queue[i].cents <= 0) continue;
+        const take = Math.min(queue[i].cents, spend);
+        queue[i].cents -= take;
+        spend -= take;
+      }
+    }
   }
-  if (isNaN(bal)) return "";
-  if (bal >= 1) {
-    return `提醒：话费红包已满 1 元，可在签到页兑换话费券（每日 10-14 点 / 18-22 点，限量抢兑）`;
+  const byDay = {};
+  for (const q of queue) {
+    if (q.cents <= 0 || q.ts < todayStartMs) continue;
+    byDay[q.day] = (byDay[q.day] || 0) + q.cents;
   }
-  if (bal > 0) {
-    return `提醒：话费红包满 1 元可兑话费券（还差 ${(1 - bal).toFixed(2)} 元）`;
+  const days = Object.keys(byDay).sort();
+  if (!days.length) return null;
+  return { day: days[0], cents: byDay[days[0]] };
+}
+
+async function fetchRedPacketExpiry(acc, telData, balCents, todayDay) {
+  // 1. 优先明细接口精确失效时间（官方规则：当月红包次月月底 23:59:59 失效）
+  try {
+    const all = [];
+    for (let page = 1; page <= 4; page++) {
+      const res = await httpRequest("POST", {
+        url: "https://act.10010.com/SigninApp/convert/phoneDetails",
+        headers: buildSignHeaders(acc, true),
+        body: `log_type=&number=${page}&list_num=50`,
+        timeout: 12000,
+      });
+      const j = safeParse(res.body);
+      const list = j && isPlainObj(j.data) && Array.isArray(j.data.detailedBO) ? j.data.detailedBO : [];
+      all.push(...list);
+      if (list.length < 50) break;
+    }
+    const batch = computeEarliestRedPacketBatch(all, dayStrToMs(todayDay));
+    if (batch) {
+      const cents = Math.min(batch.cents, balCents > 0 ? balCents : batch.cents);
+      return { day: batch.day, expYuan: (cents / 100).toFixed(2) };
+    }
+  } catch (e) {
+    console.log(`[红包明细] 解析异常: ${e}`);
   }
-  return "";
+
+  // 2. 兜底：getTelephone 的 needexpNumber / month（本月末到期金额）
+  if (isPlainObj(telData)) {
+    const needNum = parseFloat(telData.needexpNumber);
+    const m = parseInt(telData.month, 10);
+    if (!isNaN(needNum) && needNum > 0 && m >= 1 && m <= 12) {
+      const [ty, tm] = todayDay.split("-").map(Number);
+      let year = ty;
+      if (m < tm) year += 1;
+      let lastDay = lastDayOfMonthDayStr(year, m);
+      if (daysUntilDay(lastDay, todayDay) < 0) {
+        lastDay = lastDayOfMonthDayStr(year + 1, m);
+      }
+      return { day: lastDay, expYuan: needNum.toFixed(2) };
+    }
+  }
+  return null;
+}
+
+// 积分到期：积分明细官方接口 bj2205/v2/1（type 5 = 本月到期积分，type 10 = 本月到期日，type 1 = 总可用积分）
+async function fetchPointsExpiry(acc, todayDay) {
+  const h = Object.assign({}, buildSignHeaders(acc, true), {
+    Referer: "https://img.client.10010.com/adnew/find/index.html",
+  });
+  const res = await httpRequest("POST", {
+    url: "https://activity.10010.com/welfare-mall-front/mobile/show/bj2205/v2/1",
+    headers: h,
+    body: "position=123&isTermShow=1",
+    timeout: 12000,
+  });
+  const j = safeParse(res.body);
+  const list = j && j.resdata && Array.isArray(j.resdata.data) ? j.resdata.data : null;
+  if (!list) return null;
+  const byType = {};
+  for (const item of list) {
+    if (isPlainObj(item) && item.type !== undefined) byType[item.type] = item.number;
+  }
+  const [y, m] = todayDay.split("-").map(Number);
+  const lastDayStr = lastDayOfMonthDayStr(y, m);
+  const lastDayNum = Number(lastDayStr.slice(8, 10));
+  let dayNum = parseInt(byType[10], 10);
+  if (isNaN(dayNum) || dayNum < 1) dayNum = lastDayNum;
+  dayNum = Math.min(dayNum, lastDayNum);
+  const expDay = new Date(Date.UTC(y, m - 1, dayNum)).toISOString().slice(0, 10);
+  return {
+    day: expDay,
+    expScore: parseInt(byType[5], 10) || 0,
+    totalScore: byType[1] !== undefined && byType[1] !== null ? String(byType[1]) : "--",
+  };
+}
+
+async function runExpiryReminder() {
+  const todayDay = beijingTodayDayStr();
+  let lastSent = "";
+  try { lastSent = $persistentStore.read(REMIND_SENT_KEY) || ""; } catch (e) {}
+
+  const accounts = loadAccounts();
+  if (!accounts.length) {
+    console.log("[中国联通签到] 到期提醒：尚无账号凭证，跳过");
+    return $done();
+  }
+
+  const out = [];
+  for (let i = 0; i < accounts.length; i++) {
+    const acc = accounts[i];
+    const label = accounts.length > 1 ? `账号 ${i + 1}：` : "";
+    try {
+      const [telRes, pts] = await Promise.all([
+        httpRequest("POST", {
+          url: "https://act.10010.com/SigninApp/convert/getTelephone",
+          headers: buildSignHeaders(acc, true),
+          body: "",
+          timeout: 12000,
+        }),
+        fetchPointsExpiry(acc, todayDay),
+      ]);
+      const telJson = safeParse(telRes.body);
+      const telData = isPlainObj(telJson) && telJson.status === "0000" && isPlainObj(telJson.data) ? telJson.data : null;
+      const bal = telData ? parseFloat(telData.telephone) : NaN;
+      const balCents = isNaN(bal) ? 0 : Math.round(bal * 100);
+
+      // 红包提醒：窗口 x-2/x-1/x 且当前余额 ≥ 1 元（未达起兑线提醒也无法兑换，不打扰）
+      const rp = telData ? await fetchRedPacketExpiry(acc, telData, balCents, todayDay) : null;
+      console.log(
+        `[到期提醒] ${label || ""}余额检查：红包 ${telData ? telData.telephone : "--"} 元（最早到期 ${rp ? `${rp.day} ${rp.expYuan}元` : "无/查询失败"}）` +
+        `｜本月到期积分 ${pts ? `${pts.expScore} 分（${pts.day}清零，可用 ${pts.totalScore}）` : "查询失败"}`
+      );
+      if (rp && balCents >= RED_PACKET_MIN_CENTS) {
+        const diff = daysUntilDay(rp.day, todayDay);
+        if (REMIND_DAYS_BEFORE.indexOf(diff) !== -1) {
+          out.push(
+            `${label}红包：${formatDayShort(rp.day)}（${relativeDayText(diff)}）有 ${rp.expYuan} 元到期，当前余额 ${telData.telephone} 元` +
+            `｜满1元可兑话费券（10-14点/18-22点限量，兑换后需在“我的礼包”激活）`
+          );
+        }
+      }
+
+      // 积分提醒：窗口 x-2/x-1/x 且本月到期积分 ≥ 100 分
+      if (pts && pts.expScore >= INTEGRAL_MIN_SCORE) {
+        const diff = daysUntilDay(pts.day, todayDay);
+        if (REMIND_DAYS_BEFORE.indexOf(diff) !== -1) {
+          out.push(
+            `${label}积分：${formatDayShort(pts.day)}（${relativeDayText(diff)}）本月到期自动清零 ${pts.expScore} 分（当前可用 ${pts.totalScore} 分）` +
+            `｜积分商城或交话费抵扣（100分≈1元，各省起兑门槛以App为准）`
+          );
+        }
+      }
+    } catch (e) {
+      console.log(`[到期提醒] ${label}账号异常: ${e && e.message ? e.message : String(e)}`);
+    }
+  }
+
+  if (!out.length) {
+    console.log("[中国联通签到] 12点到期提醒：今日无需提醒（不在到期前2/1/0天窗口内，或余额未达起兑线）");
+    return $done();
+  }
+
+  // 同一天内已推送过则去重（防止手动重跑/重复调度造成一天多条相同通知）
+  if (lastSent === todayDay) {
+    console.log(`[中国联通签到] 12点到期提醒：今日（${todayDay}）已推送过，去重跳过\n` + out.join("\n"));
+    return $done();
+  }
+  try { $persistentStore.write(todayDay, REMIND_SENT_KEY); } catch (e) {}
+  $notification.post(NOTIFY_TITLE, "余额到期提醒", out.join("\n"));
+  return $done();
 }
 
 async function runAccount(acc, index) {
@@ -471,12 +678,12 @@ async function runAccount(acc, index) {
   const contUrl = `https://activity.10010.com/sixPalaceGridTurntableLottery/signin/getContinuous?taskId=&channel=shouye&imei=${imei}`;
   let contRes = await httpRequest("GET", { url: contUrl, headers: buildSignHeaders(acc, false) });
   if (contRes.err) {
-    return { line: `${label}：查询失败（${contRes.err}）`, reminder: "" };
+    return `${label}：查询失败（${contRes.err}）`;
   }
   let contJson = safeParse(contRes.body);
   if (!isPlainObj(contJson) || contJson.code !== "0000" || !isPlainObj(contJson.data)) {
     const desc = (contJson && (contJson.desc || contJson.msg || contJson.code)) || `HTTP ${contRes.status}`;
-    return { line: `${label}：登录态可能失效（${desc}），请开启抓包并重进一次联通`, reminder: "" };
+    return `${label}：登录态可能失效（${desc}），请开启抓包并重进一次联通`;
   }
 
   let contData = contJson.data;
@@ -576,9 +783,8 @@ async function runAccount(acc, index) {
   if (isPlainObj(intJson) && intJson.code === "0000" && isPlainObj(intJson.data) && intJson.data.integralTotal !== undefined) {
     notes.push(`积分 ${intJson.data.integralTotal}`);
   }
-  const reminder = isPlainObj(telJson) && telJson.status === "0000" ? buildRedPacketReminder(telJson.data) : "";
 
-  return { line: `${label}：${notes.join("｜")}`, reminder: reminder ? `${label}：${reminder}` : "" };
+  return `${label}：${notes.join("｜")}`;
 }
 
 const CAPTURE_URL_RE =
@@ -597,6 +803,11 @@ const CAPTURE_URL_RE =
     return handleCapture(cfg);
   }
 
+  // 到期提醒专用模式（插件每日 12:00 定时任务传入 RemindOnly=true）
+  if (cfg.remindOnly) {
+    return await runExpiryReminder();
+  }
+
   // 定时/手动签到模式
   if (!cfg.enable) {
     console.log("[中国联通签到] 自动签到开关已关闭，跳过本次运行");
@@ -613,13 +824,11 @@ const CAPTURE_URL_RE =
 
   console.log(`[中国联通签到] 开始执行，共 ${accounts.length} 个账号`);
   const lines = [];
-  const reminders = [];
   for (let i = 0; i < accounts.length; i++) {
     try {
-      const r = await runAccount(accounts[i], i);
-      lines.push(r.line);
-      console.log(r.line);
-      if (r.reminder) reminders.push(r.reminder);
+      const line = await runAccount(accounts[i], i);
+      lines.push(line);
+      console.log(line);
     } catch (e) {
       const errLine = `账号 ${i + 1}：执行异常（${e && e.message ? e.message : String(e)}）`;
       lines.push(errLine);
@@ -630,6 +839,6 @@ const CAPTURE_URL_RE =
   // 回写续期后的新 Cookie
   saveAccounts(accounts);
 
-  $notification.post(NOTIFY_TITLE, "", lines.concat(reminders).join("\n"));
+  $notification.post(NOTIFY_TITLE, "", lines.join("\n"));
   return $done();
 })();
