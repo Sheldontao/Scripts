@@ -1,0 +1,42 @@
+#!name = 拼多多净化底栏与弹窗
+#!desc = 精简拼多多底栏为首页/聊天/我的，清空推荐流并屏蔽首页横幅与弹窗，拦截 titan 域名及追踪 IP，需清缓存或重装生效。
+#!author = 怎么肥事
+#!homepage = https://github.com/Sheldontao/Scripts
+#!icon = https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/eb/2a/b4/eb2ab478-e2b2-4c85-a238-47cacea5ff80/AppIcon-0-0-1x_U007emarketing-0-8-0-0-85-220.png/104x104bb.jpg
+#!loon_version = 3.5.1(978)
+#!date = 2026-12-29
+# 转换自 ZenmoFeiShi/Qx Pinduoduo.snippet + Pinduoduo.js (2026-11-04, 作者 怎么肥事)
+# 语法：Loon 3.5.1 (978)+ 新版 Rewrite 表达式；三条 response.json.jq 与 Egern 版 pinduoduo.yaml 逻辑一致
+
+[Rule]
+# titan 域名拦截（原 QX host reject）
+DOMAIN, titan.pinduoduo.com, REJECT
+DOMAIN, titan-mt.pinduoduo.com, REJECT
+# 追踪 IP 拦截（原 QX ip-cidr reject，16 条；未加 no-resolve，保持 QX 解析域名后匹配的语义）
+IP-CIDR, 81.69.105.47/32, REJECT
+IP-CIDR, 81.69.104.17/32, REJECT
+IP-CIDR, 81.69.104.33/32, REJECT
+IP-CIDR, 81.69.204.21/32, REJECT
+IP-CIDR, 81.69.105.56/32, REJECT
+IP-CIDR, 81.69.116.33/32, REJECT
+IP-CIDR, 49.235.102.145/32, REJECT
+IP-CIDR, 49.235.102.190/32, REJECT
+IP-CIDR, 49.235.102.235/32, REJECT
+IP-CIDR, 111.231.130.223/32, REJECT
+IP-CIDR, 212.129.232.162/32, REJECT
+IP-CIDR, 111.231.95.17/32, REJECT
+IP-CIDR, 183.194.214.14/32, REJECT
+IP-CIDR, 183.194.214.20/32, REJECT
+IP-CIDR, 183.194.214.21/32, REJECT
+IP-CIDR, 117.185.244.145/32, REJECT
+
+[Rewrite]
+# 首页底栏：depth 2 的 bottom_tabs / buffer_bottom_tabs 只保留首页/聊天/我的
+response if ${url} ~= /^https:\/\/api\.pinduoduo\.com\/api\/alexa\/homepage\/hub(\/refresh)?\?/ then response.json.jq(`def keep_page: (((.link // "") | tostring) | (split("?")[0] // "") | (split("#")[0] // "")) as $p | ["index.html", "chat_list.html", "personal.html"] | index($p) != null; def trim_tabs: if type == "array" then . as $arr | [.[] | select(type == "object") | select(keep_page)] as $kept | if ($kept | length) > 0 and ($kept | length) < ($arr | length) then $kept else $arr end else . end; if type == "object" or type == "array" then .[] |= (if type == "object" then (if has("bottom_tabs") then .bottom_tabs |= trim_tabs else . end) | (if has("buffer_bottom_tabs") then .buffer_bottom_tabs |= trim_tabs else . end) else . end) else . end`)
+# hungary 推荐流：顶层 list 非空数组置空
+response if ${url} ~= /^https:\/\/api\.pinduoduo\.com\/api\/(aquarius|flow)\/hungary\/(window\/)?global\// then response.json.jq(`if type == "object" then if has("list") and (.list | type) == "array" and (.list | length) > 0 then .list = [] else . end else . end`)
+# 首页横幅/弹窗：顶层 newer_index_banner / push_banner 置 valid_data=false
+response if ${url} ~= /^https:\/\/api\.pinduoduo\.com\/api\/growth\/nagato\/app\/index\/gather/ then response.json.jq(`def invalidate: if type == "object" then (.valid_data != false) elif type == "array" then true else false end; if type == "object" then reduce ("newer_index_banner", "push_banner") as $k (.; if has($k) and (.[$k] | invalidate) then .[$k] = {"valid_data": false} else . end) else . end`)
+
+[MITM]
+hostname = api.pinduoduo.com
