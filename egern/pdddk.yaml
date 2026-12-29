@@ -1,0 +1,42 @@
+name: 拼多多打卡
+description: 自动抓取拼多多登录凭证，每日签到打卡与消费券点亮。安装后进入「百亿补贴会员打卡页」加载一次自动获取 CK（消费券点亮参数需再打开一次百亿补贴品牌补贴页）。每天 08:18 自动执行，通知推送结果。
+author: TG@ZenMoFiShi
+homepage: https://github.com/Sheldontao/Scripts/tree/main/egern
+icon: https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/eb/2a/b4/eb2ab478-e2b2-4c85-a238-47cacea5ff80/AppIcon-0-0-1x_U007emarketing-0-8-0-0-85-220.png/104x104bb.jpg
+
+# 转换自 ZenmoFeiShi/Qx (docs/qx/pdddk.snippet + pdddk.js v1.2.0, 2026-12-21)
+# 1. QX script-request-header 三条 -> scriptings http_request（body_required: false，只读请求头不改请求）
+# 2. QX task_local `18 8 * * *`    -> scriptings schedule，timeout: 600（默认 10s 不够浏览任务等待，最大允许 600s）
+#    去掉绑定作者设备的 require-devices=18784FD7C73A
+# 3. hostname 三个域名             -> mitm.hostnames（Egern 模块级 MITM 自动合并）
+
+mitm:
+  hostnames:
+    - m.pinduoduo.net
+    - api.pinduoduo.com
+    - mobile.yangkeduo.com
+
+scriptings:
+  - http_request:
+      name: 拼多多打卡CK抓取
+      match: '^https:\/\/m\.pinduoduo\.net\/'
+      script_url: https://raw.githubusercontent.com/Sheldontao/Scripts/main/egern/pdddk.js?v=1.2.0-egern.1
+      body_required: false
+      timeout: 15
+  - http_request:
+      name: 拼多多打卡CK抓取
+      match: '^https:\/\/api\.pinduoduo\.com\/api\/'
+      script_url: https://raw.githubusercontent.com/Sheldontao/Scripts/main/egern/pdddk.js?v=1.2.0-egern.1
+      body_required: false
+      timeout: 15
+  - http_request:
+      name: 拼多多打卡CK抓取
+      match: '^https:\/\/mobile\.yangkeduo\.com\/'
+      script_url: https://raw.githubusercontent.com/Sheldontao/Scripts/main/egern/pdddk.js?v=1.2.0-egern.1
+      body_required: false
+      timeout: 15
+  - schedule:
+      name: 拼多多打卡
+      cron: "18 8 * * *"
+      script_url: https://raw.githubusercontent.com/Sheldontao/Scripts/main/egern/pdddk.js?v=1.2.0-egern.1
+      timeout: 600
