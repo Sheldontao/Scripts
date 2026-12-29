@@ -7,10 +7,11 @@
  *  - 自动执行新版 28 天话费红包每日签到（sixPalaceGridTurntableLottery/signin/daySign）
  *  - 自动检查并领取「月签有礼」（连续 3 个月额外红包奖励）
  *  - 自动查询最新连签进度、话费红包余额与当前积分
- *  - 到期提醒（RemindOnly=true，Loon 插件内每日 12:00 独立定时任务）：
+ *  - 到期提醒（Loon「脚本 → 本地脚本」每日 12:00 Cron 任务，参数 RemindOnly=true）：
  *      窗口：到期日前 2 天（x-2）、前 1 天（x-1）、当天（x）中午 12:00 各提醒一次，其余日期静默不推送；
  *      门槛：红包当前余额 ≥ 1 元（兑换起始线）才提醒，积分本月到期 ≥ 100 分才提醒；
- *      去重：同一天同一台设备最多推送一次到期提醒通知。
+ *      去重：同一天同一台设备最多推送一次到期提醒通知；
+ *      手动测试（参数加 ForceNotify=true）：忽略窗口与去重，始终推送当前余额/到期明细通知，方便在脚本页点运行验证。
  *  - 支持与「中国联通 · 净化与签到」App 内「净化设置」面板联动开关与清空账号
  */
 
@@ -46,7 +47,7 @@ function toBool(v) {
 }
 
 function parseArgs(raw) {
-  const opts = { enable: true, capture: true, remindOnly: false };
+  const opts = { enable: true, capture: true, remindOnly: false, forceNotify: false };
   if (typeof raw !== "string" || !raw.trim()) return opts;
   raw.split("&").forEach((pair) => {
     const idx = pair.indexOf("=");
@@ -57,6 +58,7 @@ function parseArgs(raw) {
     if (k === "enable" || k === "enablesign") opts.enable = v;
     else if (k === "capture" || k === "signcapture") opts.capture = v;
     else if (k === "remindonly" || k === "remind") opts.remindOnly = v;
+    else if (k === "forcenotify" || k === "force") opts.forceNotify = v;
   });
   return opts;
 }
@@ -587,18 +589,24 @@ async function fetchPointsExpiry(acc, todayDay) {
   };
 }
 
-async function runExpiryReminder() {
+async function runExpiryReminder(forceNotify) {
+  forceNotify = forceNotify === true;
   const todayDay = beijingTodayDayStr();
   let lastSent = "";
   try { lastSent = $persistentStore.read(REMIND_SENT_KEY) || ""; } catch (e) {}
 
   const accounts = loadAccounts();
   if (!accounts.length) {
-    console.log("[中国联通签到] 到期提醒：尚无账号凭证，跳过");
+    const tip = "尚无账号凭证：请先在「抓取签到凭证」开启状态下进入联通 App 签到页一次";
+    console.log(`[中国联通签到] 到期提醒：${tip}`);
+    if (forceNotify) {
+      $notification.post(NOTIFY_TITLE, "手动检查结果", tip);
+    }
     return $done();
   }
 
   const out = [];
+  const statusLines = [];
   for (let i = 0; i < accounts.length; i++) {
     const acc = accounts[i];
     const label = accounts.length > 1 ? `账号 ${i + 1}：` : "";
@@ -619,10 +627,11 @@ async function runExpiryReminder() {
 
       // 红包提醒：窗口 x-2/x-1/x 且当前余额 ≥ 1 元（未达起兑线提醒也无法兑换，不打扰）
       const rp = telData ? await fetchRedPacketExpiry(acc, telData, balCents, todayDay) : null;
-      console.log(
-        `[到期提醒] ${label || ""}余额检查：红包 ${telData ? telData.telephone : "--"} 元（最早到期 ${rp ? `${rp.day} ${rp.expYuan}元` : "无/查询失败"}）` +
-        `｜本月到期积分 ${pts ? `${pts.expScore} 分（${pts.day}清零，可用 ${pts.totalScore}）` : "查询失败"}`
-      );
+      const statusText =
+        `${label || ""}红包 ${telData ? telData.telephone : "--"} 元（最早到期 ${rp ? `${rp.day} ${rp.expYuan}元` : "无/查询失败"}）` +
+        `｜本月到期积分 ${pts ? `${pts.expScore} 分（${pts.day}清零，可用 ${pts.totalScore}）` : "查询失败"}`;
+      statusLines.push(statusText);
+      console.log(`[到期提醒] ${statusText}`);
       if (rp && balCents >= RED_PACKET_MIN_CENTS) {
         const diff = daysUntilDay(rp.day, todayDay);
         if (REMIND_DAYS_BEFORE.indexOf(diff) !== -1) {
@@ -644,22 +653,30 @@ async function runExpiryReminder() {
         }
       }
     } catch (e) {
-      console.log(`[到期提醒] ${label}账号异常: ${e && e.message ? e.message : String(e)}`);
+      const errMsg = `账号查询异常：${e && e.message ? e.message : String(e)}`;
+      statusLines.push(`${label}${errMsg}`);
+      console.log(`[到期提醒] ${label || ""}${errMsg}`);
     }
   }
 
   if (!out.length) {
-    console.log("[中国联通签到] 12点到期提醒：今日无需提醒（不在到期前2/1/0天窗口内，或余额未达起兑线）");
+    const why = "今日无需提醒（不在到期前2/1/0天窗口内，或余额未达起兑线）";
+    console.log(`[中国联通签到] 12点到期提醒：${why}`);
+    if (forceNotify) {
+      $notification.post(NOTIFY_TITLE, "手动检查结果", statusLines.concat(why).join("\n"));
+    }
     return $done();
   }
 
-  // 同一天内已推送过则去重（防止手动重跑/重复调度造成一天多条相同通知）
-  if (lastSent === todayDay) {
+  // 同一天内已推送过则去重（手动测试 ForceNotify 不受此限制）
+  if (lastSent === todayDay && !forceNotify) {
     console.log(`[中国联通签到] 12点到期提醒：今日（${todayDay}）已推送过，去重跳过\n` + out.join("\n"));
     return $done();
   }
-  try { $persistentStore.write(todayDay, REMIND_SENT_KEY); } catch (e) {}
-  $notification.post(NOTIFY_TITLE, "余额到期提醒", out.join("\n"));
+  if (!forceNotify) {
+    try { $persistentStore.write(todayDay, REMIND_SENT_KEY); } catch (e) {}
+  }
+  $notification.post(NOTIFY_TITLE, forceNotify ? "余额到期提醒（手动测试）" : "余额到期提醒", out.join("\n"));
   return $done();
 }
 
@@ -803,9 +820,9 @@ const CAPTURE_URL_RE =
     return handleCapture(cfg);
   }
 
-  // 到期提醒专用模式（插件每日 12:00 定时任务传入 RemindOnly=true）
+  // 到期提醒专用模式（脚本页每日 12:00 定时任务传入 RemindOnly=true，手动测试可附加 ForceNotify=true）
   if (cfg.remindOnly) {
-    return await runExpiryReminder();
+    return await runExpiryReminder(cfg.forceNotify);
   }
 
   // 定时/手动签到模式
