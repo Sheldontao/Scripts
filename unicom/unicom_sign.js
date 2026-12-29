@@ -7,6 +7,7 @@
  *  - 自动执行新版 28 天话费红包每日签到（sixPalaceGridTurntableLottery/signin/daySign）
  *  - 自动检查并领取「月签有礼」（连续 3 个月额外红包奖励）
  *  - 自动查询最新连签进度、话费红包余额与当前积分
+ *  - 通知附带话费红包提醒：到期金额（needexpNumber）+ 兑换起始线 1 元（每日 10-14 / 18-22 点限量抢兑）
  *  - 支持与「中国联通 · 净化与签到」App 内「净化设置」面板联动开关与清空账号
  */
 
@@ -434,6 +435,27 @@ async function refreshSession(acc) {
   return { ok: false, reason: "未返回新 Cookie" };
 }
 
+// 话费红包提醒：到期金额取自 getTelephone 的 needexpNumber/month（H5 兑换页同款逻辑）；
+// 兑换起始线实测 1.00 元（1 元话费充值抵扣券，满 20 元可用），每日 10-14 点、18-22 点分时段限量抢兑。
+function buildRedPacketReminder(telData) {
+  if (!isPlainObj(telData)) return "";
+  const bal = parseFloat(telData.telephone);
+  const need = telData.needexpNumber;
+  const month = telData.month || "";
+  const needNum = parseFloat(need);
+  if (!isNaN(needNum) && needNum > 0) {
+    return `提醒：${month}月底有 ${need} 元话费红包到期，请尽快在签到页兑换话费券`;
+  }
+  if (isNaN(bal)) return "";
+  if (bal >= 1) {
+    return `提醒：话费红包已满 1 元，可在签到页兑换话费券（每日 10-14 点 / 18-22 点，限量抢兑）`;
+  }
+  if (bal > 0) {
+    return `提醒：话费红包满 1 元可兑话费券（还差 ${(1 - bal).toFixed(2)} 元）`;
+  }
+  return "";
+}
+
 async function runAccount(acc, index) {
   const label = `账号 ${index + 1}`;
   const notes = [];
@@ -449,12 +471,12 @@ async function runAccount(acc, index) {
   const contUrl = `https://activity.10010.com/sixPalaceGridTurntableLottery/signin/getContinuous?taskId=&channel=shouye&imei=${imei}`;
   let contRes = await httpRequest("GET", { url: contUrl, headers: buildSignHeaders(acc, false) });
   if (contRes.err) {
-    return `${label}：查询失败（${contRes.err}）`;
+    return { line: `${label}：查询失败（${contRes.err}）`, reminder: "" };
   }
   let contJson = safeParse(contRes.body);
   if (!isPlainObj(contJson) || contJson.code !== "0000" || !isPlainObj(contJson.data)) {
     const desc = (contJson && (contJson.desc || contJson.msg || contJson.code)) || `HTTP ${contRes.status}`;
-    return `${label}：登录态可能失效（${desc}），请开启抓包并重进一次联通`;
+    return { line: `${label}：登录态可能失效（${desc}），请开启抓包并重进一次联通`, reminder: "" };
   }
 
   let contData = contJson.data;
@@ -554,8 +576,9 @@ async function runAccount(acc, index) {
   if (isPlainObj(intJson) && intJson.code === "0000" && isPlainObj(intJson.data) && intJson.data.integralTotal !== undefined) {
     notes.push(`积分 ${intJson.data.integralTotal}`);
   }
+  const reminder = isPlainObj(telJson) && telJson.status === "0000" ? buildRedPacketReminder(telJson.data) : "";
 
-  return `${label}：${notes.join("｜")}`;
+  return { line: `${label}：${notes.join("｜")}`, reminder: reminder ? `${label}：${reminder}` : "" };
 }
 
 const CAPTURE_URL_RE =
@@ -590,11 +613,13 @@ const CAPTURE_URL_RE =
 
   console.log(`[中国联通签到] 开始执行，共 ${accounts.length} 个账号`);
   const lines = [];
+  const reminders = [];
   for (let i = 0; i < accounts.length; i++) {
     try {
-      const line = await runAccount(accounts[i], i);
-      lines.push(line);
-      console.log(line);
+      const r = await runAccount(accounts[i], i);
+      lines.push(r.line);
+      console.log(r.line);
+      if (r.reminder) reminders.push(r.reminder);
     } catch (e) {
       const errLine = `账号 ${i + 1}：执行异常（${e && e.message ? e.message : String(e)}）`;
       lines.push(errLine);
@@ -605,6 +630,6 @@ const CAPTURE_URL_RE =
   // 回写续期后的新 Cookie
   saveAccounts(accounts);
 
-  $notification.post(NOTIFY_TITLE, "", lines.join("\n"));
+  $notification.post(NOTIFY_TITLE, "", lines.concat(reminders).join("\n"));
   return $done();
 })();
