@@ -1,0 +1,18 @@
+#!name = 茉莉奶白
+#!desc = 茉莉奶白小程序每日签到与阶梯奖励核对（自动捕获登录态，Loon 版）
+#!author = TG@ZenMoFiShi
+#!homepage = https://github.com/Sheldontao/Scripts/blob/main/loon/mlnb/mlnb.plugin
+#!loon_version = 3.5.1(978)
+#!date = 2026-12-30
+
+[Argument]
+enabled = switch,true,tag=每日自动签到,desc=每天8:25/12:25/20:25检查并签到；关闭仅暂停定时任务，打开小程序抓CK仍生效
+policy = input,"",tag=指定出口策略,desc=留空跟随默认路由；可填策略组/节点名或 DIRECT
+
+[Script]
+response if ${url} ~= /^https?:\/\/webapi\.qmai\.cn\/web\/account-center\/oauth\/(?:mini-app-login|bind-mobile)/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/mlnb/mlnb.js?v=1.0.0-loon.1", {${policy}}) with requires_body=true, timeout=15, tag="茉莉奶白-登录抓CK"
+request if ${url} ~= /^https?:\/\/webapi\.qmai\.cn\/web\/.*/ then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/mlnb/mlnb.js?v=1.0.0-loon.1", {${policy}}) with requires_body=false, timeout=15, tag="茉莉奶白-请求头抓CK"
+cron "25 8,12,20 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/mlnb/mlnb.js?v=1.0.0-loon.1", {${policy}}) with enable=${enabled}, tag="茉莉奶白", timeout=120
+
+[MITM]
+hostname = webapi.qmai.cn
