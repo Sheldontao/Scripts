@@ -1,0 +1,27 @@
+#!name = 一点点奶茶签到
+#!desc = 1点点 alittleTea+ 小程序签到、补签、完善资料与积分任务（Loon 版）
+#!author = TG@ZenMoFiShi
+#!homepage = https://github.com/Sheldontao/Scripts/blob/main/loon/alittle/alittle_sign.plugin
+#!loon_version = 3.5.1(978)
+#!date = 2026-12-30
+
+[Argument]
+enabled = switch,true,tag=每日自动签到,desc=每天8:38执行；关闭仅暂停定时任务，打开小程序抓CK仍生效
+autoProfile = switch,true,tag=自动完善资料领100积分,desc=开启时若资料未完善会自动提交资料领100积分；关闭则跳过提交
+autoResign = switch,true,tag=自动补签,desc=仅消耗小程序已有的补签次数（不自动下单），补当月漏签日期
+shareTask = switch,true,tag=分享积分任务,desc=自动完成积分抽奖分享任务领取积分
+shareCap = input,"100",tag=分享积分周上限,desc=每周分享任务积分上限（默认100）
+birthday = input,"",tag=指定资料生日,desc=留空优先沿用账号原生日（未设置时默认2000-01-01）
+gender = input,"",tag=指定资料性别代码,desc=留空优先沿用账号原性别（未设置时默认3）
+nickName = input,"",tag=指定资料昵称,desc=留空优先沿用账号原昵称（未设置时随机茶友昵称）
+province = input,"上海市",tag=默认省份,desc=账号未设置地区时用于完善资料的省份
+city = input,"上海市",tag=默认城市,desc=账号未设置地区时用于完善资料的城市
+area = input,"徐汇区",tag=默认区县,desc=账号未设置地区时用于完善资料的区县
+policy = input,"",tag=指定出口策略,desc=留空跟随默认路由；可填策略组/节点名或 DIRECT
+
+[Script]
+request if ${url} ~= /^https:\/\/crmapi\.alittle-group\.cn\// then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/alittle/alittle_sign.js?v=1.0.1-loon.1", {${policy}}) with requires_body=false, timeout=15, tag="一点点奶茶-CK抓取"
+cron "38 8 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/main/loon/alittle/alittle_sign.js?v=1.0.1-loon.1", {${autoProfile}, ${autoResign}, ${shareTask}, ${shareCap}, ${birthday}, ${gender}, ${nickName}, ${province}, ${city}, ${area}, ${policy}}) with enable=${enabled}, tag="一点点奶茶签到", timeout=900
+
+[MITM]
+hostname = crmapi.alittle-group.cn
