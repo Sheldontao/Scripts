@@ -11,8 +11,8 @@ enabled = switch,true,tag=每日自动签到,desc=每天 00:01 自动签到；�
 policy = input,"",tag=指定出口策略,desc=留空跟随默认路由；可填策略组/节点名或 DIRECT
 
 [Script]
-request if ${url} ~= /^https?:\/\/www\.nodeseek\.com\/api\/account\/getInfo\/\d+\?readme=1$/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/nodeseek/nodeseek.js?v=1.0.0-loon.1") with requires_body=false, timeout=15, tag="NS-获取Headers"
-cron "1 0 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/nodeseek/nodeseek.js?v=1.0.0-loon.1", {${policy}}) with enable=${enabled}, tag="NS🍗签到", timeout=120
+request if ${url} ~= /^https?:\/\/www\.nodeseek\.com\/api\/account\/getInfo\/\d+\?readme=1$/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/nodeseek/nodeseek.js?v=1.0.1-loon.1") with requires_body=false, timeout=15, tag="NS-获取Headers"
+cron "1 0 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/nodeseek/nodeseek.js?v=1.0.1-loon.1", {${policy}}) with enable=${enabled}, tag="NS🍗签到", timeout=120
 
 [MITM]
 hostname = www.nodeseek.com
