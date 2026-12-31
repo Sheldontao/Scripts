@@ -242,7 +242,7 @@ function handleHomefeed(obj) {
 }
 
 function handleSearch(obj) {
-  // AI 总结卡删除在 [Rewrite] 已处理；此处保留幂等兜底
+  // 删除搜索页 AI 总结卡（由本脚本执行，不在 [Rewrite] 中处理，避免覆盖后跳过脚本）
   if (toBool(arg.xhs_search_ai_card, true) && obj.data && obj.data.onebox) {
     delete obj.data.onebox;
   }
@@ -312,7 +312,7 @@ function handleDetailExtras(obj, url) {
   const descRegexes = parseRegexList(arg.xhs_des_regex);
 
   if (url.includes("/note/video/save")) {
-    // 解除下载限制（与 [Rewrite] 幂等）并替换最佳视频缓存链接
+    // 解除视频保存限制（由本脚本执行）并替换最佳视频缓存链接
     const feed = readStoreJson("redBookVideoFeed", []);
     if (obj.data && obj.data.note_id !== "" && Array.isArray(feed)) {
       for (const it of feed) {
