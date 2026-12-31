@@ -1,0 +1,18 @@
+#!name = NS🍗签到
+#!desc = NodeSeek 论坛签到（每天 00:01）。在浏览器打开 NodeSeek 点头像进入个人主页一次抓取 Headers，之后每天自动签到
+#!author = TG@ZenMoFiShi
+#!homepage = https://github.com/Sheldontao/Scripts/blob/main/loon/nodeseek/nodeseek.plugin
+#!icon = https://raw.githubusercontent.com/fmz200/wool_scripts/main/icons/author/ZenMoFeiShi.png
+#!loon_version = 3.5.1(978)
+#!date = 2026-12-31
+
+[Argument]
+enabled = switch,true,tag=每日自动签到,desc=每天 00:01 自动签到；关闭仅暂停定时任务，抓 Headers 仍生效
+policy = input,"",tag=指定出口策略,desc=留空跟随默认路由；可填策略组/节点名或 DIRECT
+
+[Script]
+request if ${url} ~= /^https?:\/\/www\.nodeseek\.com\/api\/account\/getInfo\/\d+\?readme=1$/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/nodeseek/nodeseek.js?v=1.0.0-loon.1") with requires_body=false, timeout=15, tag="NS-获取Headers"
+cron "1 0 * * *" then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/nodeseek/nodeseek.js?v=1.0.0-loon.1", {${policy}}) with enable=${enabled}, tag="NS🍗签到", timeout=120
+
+[MITM]
+hostname = www.nodeseek.com
