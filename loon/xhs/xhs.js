@@ -277,6 +277,37 @@ function handleSearch(obj) {
   }
 }
 
+function unlockDetailItem(item) {
+  if (!item || typeof item !== "object") return;
+  if (item.media_save_config) {
+    item.media_save_config.disable_save = false;
+    item.media_save_config.disable_watermark = true;
+    item.media_save_config.disable_weibo_cover = true;
+  }
+  if (item?.share_info?.function_entries?.length > 0) {
+    if (item.share_info.function_entries[0]?.type !== "video_download") {
+      item.share_info.function_entries.unshift({ type: "video_download" });
+    }
+  }
+  if (Array.isArray(item.function_switch) && item.function_switch.length > 0) {
+    for (const sw of item.function_switch) {
+      if (sw?.type === "image_download" || sw?.type === "video_download") {
+        sw.enable = true;
+        if (sw.reason) delete sw.reason;
+      }
+    }
+  }
+  for (const n of [item, item.note]) {
+    if (!n || typeof n !== "object") continue;
+    const pressOptions = Array.isArray(n.note_text_press_options) ? n.note_text_press_options : [];
+    if (!pressOptions.some((o) => o?.key === "copy")) pressOptions.push({ key: "copy", extra: "" });
+    n.note_text_press_options = pressOptions;
+  }
+  if (Array.isArray(item.hash_tag)) {
+    item.hash_tag = item.hash_tag.filter((t) => t?.type !== "interact_vote");
+  }
+}
+
 function handleDetailExtras(obj, url) {
   const descRegexes = parseRegexList(arg.xhs_des_regex);
 
@@ -295,6 +326,9 @@ function handleDetailExtras(obj, url) {
     }
   } else if (Array.isArray(obj.data) && obj.data.length > 0) {
     const noteList = Array.isArray(obj.data[0]?.note_list) ? obj.data[0].note_list : obj.data;
+    if (Array.isArray(noteList)) {
+      for (const item of noteList) unlockDetailItem(item);
+    }
     if (noteList.length && noteList[0]?.images_list) {
       const rawImages = noteList[0].images_list;
       noteList[0].images_list = enhanceImages(rawImages);

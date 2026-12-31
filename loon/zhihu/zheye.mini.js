@@ -218,6 +218,15 @@ function processUserInfo(obj) {
     logWarn("未获取到完整用户信息");
     return null;
   }
+  const fakeVip = arg.FakeVip === undefined || arg.FakeVip === null ? true : (arg.FakeVip === true || arg.FakeVip === "true");
+  if (fakeVip && obj.vip_info && obj.vip_info.is_vip === false) {
+    obj.vip_info.is_vip = true;
+    obj.vip_info.vip_type = 2;
+    obj.vip_info.vip_icon = {
+      url: "https://picx.zhimg.com/v2-aa8a1823abfc46f14136f01d55224925.jpg?source=88ceefae",
+      night_mode_url: "https://picx.zhimg.com/v2-aa8a1823abfc46f14136f01d55224925.jpg?source=88ceefae",
+    };
+  }
   writeStore(K_USER_INFO, { id: obj.id, is_vip: obj.vip_info.is_vip ?? false });
   const cs = readStore("zhihu_credit_score", "0");
   if (cs && cs !== "0") {
@@ -331,6 +340,16 @@ function handleRecommend(obj) {
 
 // 回答列表黑名单过滤（ad_info 清理与可见性字段修复在 [Rewrite] 处理）
 function handleQuestions(obj) {
+  delete obj.ad_info;
+  if (Array.isArray(obj.data)) {
+    for (const it of obj.data) {
+      if (it && it.target) {
+        it.target.visible_only_to_author = false;
+        it.target.is_visible = true;
+        it.target.is_copyable = true;
+      }
+    }
+  }
   const userId = getUserId();
   const enabled = !!readStore("zhihu_settings_blocked_users", false);
   let map = readSession(K_BLOCKED_USERS, userId, {});
