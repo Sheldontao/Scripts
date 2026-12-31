@@ -8,10 +8,12 @@
  *  - 去除服务页营销位
  *  - 净化「我的」页：保留「我的套餐/家庭/副卡/合约/云盘」与「我的订单」，彻底隐藏「装宽带」横幅、右侧「套餐升级」、「我的设备」、底部两排推广图标、「到期积分」、「我的钱包/借钱」与红点
  *  - 内置「我的 → 净化设置」可视化开关面板，实时持久化至本地存储
+ *  - 签到面板扩展：每日任务/浏览任务/任务领奖/月签抽奖（默认关）开关、账号级启用停用、上次运行明细
  */
 
 const STORE_KEY = "UNICOM_PURE_SETTINGS";
 const SIGN_ACCOUNTS_KEY = "UNICOM_SIGN_ACCOUNTS_V1";
+const SIGN_LAST_RUN_KEY = "UNICOM_SIGN_LAST_RUN";
 
 const DEFAULT_OPTS = {
   EnableAdClean: true,
@@ -26,6 +28,10 @@ const DEFAULT_OPTS = {
   HideMyWallet: true,
   HideMyGrid: true,
   EnableRemind: true,
+  EnableTask: true,
+  TaskBrowse: true,
+  TaskClaim: true,
+  EnableMonthLottery: false,
 };
 
 const OPT_KEYS = Object.keys(DEFAULT_OPTS);
@@ -150,9 +156,43 @@ function clearSignAccounts() {
     if (written === false) {
       return { ok: false, err: "清空写入失败" };
     }
+    try { $persistentStore.write("", SIGN_LAST_RUN_KEY); } catch (_) {}
     return { ok: true };
   } catch (e) {
     return { ok: false, err: "清空异常: " + (e && e.message ? e.message : String(e)) };
+  }
+}
+
+// 与 unicom_sign.js loadAccounts 相同的过滤口径；账号摘要绝不外带 mobile/cookie/uid（uid 可能是手机号）
+function loadSignAccountEntries() {
+  try {
+    const raw = $persistentStore.read(SIGN_ACCOUNTS_KEY);
+    const arr = raw ? safeParse(raw) : [];
+    if (!Array.isArray(arr)) return [];
+    return arr.filter((x) => isPlainObj(x) && x.v === 3 && (x.cookie || x.onlineBody));
+  } catch (e) {
+    return [];
+  }
+}
+
+function accountSummaryList(entries) {
+  return entries.map((a, i) => ({
+    index: i,
+    label: "账号 " + (i + 1),
+    enabled: a.enabled !== false,
+    hasOnline: Boolean(a.onlineBody),
+    updatedAt: a.updatedAt || 0,
+  }));
+}
+
+function readLastRun() {
+  try {
+    const raw = $persistentStore.read(SIGN_LAST_RUN_KEY);
+    const data = raw ? safeParse(raw) : null;
+    if (!isPlainObj(data) || !Array.isArray(data.lines)) return null;
+    return { ts: Number(data.ts) || 0, lines: data.lines.map((s) => String(s)).slice(0, 20) };
+  } catch (e) {
+    return null;
   }
 }
 
@@ -213,6 +253,38 @@ function handleSettingsRequest(url) {
     const res = writeStoredSettings(next);
     if (!res.ok) return $done(jsonResp(200, { ok: false, err: res.err }));
     return $done(jsonResp(200, { ok: true, opts: next }));
+  }
+
+  if (/\/unicompure\/status(\?|$)/.test(url)) {
+    const entries = loadSignAccountEntries();
+    return $done(
+      jsonResp(200, {
+        ok: true,
+        count: entries.length,
+        accounts: accountSummaryList(entries),
+        lastRun: readLastRun(),
+      })
+    );
+  }
+
+  if (/\/unicompure\/account(\?|$)/.test(url)) {
+    const incoming = safeParse(($request && $request.body) || "");
+    const idx = isPlainObj(incoming) ? Number(incoming.index) : NaN;
+    if (!isPlainObj(incoming) || !isFinite(idx) || idx !== Math.floor(idx) || idx < 0) {
+      return $done(jsonResp(200, { ok: false, err: "无效账号索引" }));
+    }
+    const entries = loadSignAccountEntries();
+    if (idx >= entries.length) return $done(jsonResp(200, { ok: false, err: "账号不存在或已清空" }));
+    const en = toBool(incoming.enabled);
+    if (en === null) return $done(jsonResp(200, { ok: false, err: "无效开关值" }));
+    entries[idx].enabled = en;
+    try {
+      const written = $persistentStore.write(JSON.stringify(entries), SIGN_ACCOUNTS_KEY);
+      if (written === false) return $done(jsonResp(200, { ok: false, err: "存储写入失败" }));
+    } catch (e) {
+      return $done(jsonResp(200, { ok: false, err: "存储异常: " + (e && e.message ? e.message : String(e)) }));
+    }
+    return $done(jsonResp(200, { ok: true, accounts: accountSummaryList(entries), count: entries.length }));
   }
 
   return $done({});
@@ -299,6 +371,10 @@ function cleanMyInfoHtml(html) {
     "#unicom-pure-sheet .up-btn-save{background:#e60012;color:#fff}" +
     "#unicom-pure-sheet .up-btn-reset{background:#fff;color:#333;border:1px solid #dcdce0}" +
     "#unicom-pure-sheet .up-cnt{font-size:14px;color:#666}" +
+    "#unicom-pure-sheet .up-sub{font-size:12px;color:#8e8e93;margin-top:2px}" +
+    "#unicom-pure-sheet #up-acc-list .up-row{padding:9px 14px}" +
+    "#unicom-pure-sheet .up-row.up-col{display:block}" +
+    "#unicom-pure-sheet .up-run{font-size:12px;color:#555;line-height:1.55;white-space:pre-wrap;word-break:break-all}" +
     "#unicom-pure-sheet .up-btn-mini{padding:5px 12px;border-radius:8px;border:1px solid #f0cfd2;background:#fff5f5;color:#d93025;font-size:13px;font-weight:500}" +
     "#unicom-pure-toast{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:100000;" +
     "background:rgba(20,20,20,.88);color:#fff;padding:10px 18px;border-radius:10px;font-size:14px;" +
@@ -350,9 +426,15 @@ function cleanMyInfoHtml(html) {
     "];" +
     "if(WITH_SIGN){" +
     "GROUPS.push({title:'签到与提醒',isSign:true,items:[" +
-    "['EnableSign','启用自动签到']," +
+    "['EnableSign','启用自动签到与月签有礼']," +
     "['SignCapture','抓取签到凭证']," +
     "['EnableRemind','中午12点到期提醒']" +
+    "]});" +
+    "GROUPS.push({title:'每日任务与抽奖（每日任务总开关关闭时子项不执行）',isTask:true,items:[" +
+    "['EnableTask','每日任务总开关']," +
+    "['TaskBrowse','自动完成浏览类任务']," +
+    "['TaskClaim','自动领取已达领奖条件的奖励']," +
+    "['EnableMonthLottery','月签抽奖（不耗红包，默认关）']" +
     "]});" +
     "}" +
     "function syncBannerStyle(){" +
@@ -382,7 +464,10 @@ function cleanMyInfoHtml(html) {
     "}" +
     "if(grp.isSign){" +
     "rows+='<div class=\"up-row\"><span class=\"up-cnt\">已保存 <span id=\"up-sign-cnt\">'+signCount+'</span> 个账号</span><button id=\"up-clear-sign\" class=\"up-btn-mini\" type=\"button\">清空账号</button></div>';" +
+    "rows+='<div class=\"up-row\" style=\"display:block;padding:0;border-bottom:0\"><div id=\"up-acc-list\"></div></div>';" +
+    "rows+='<div class=\"up-row\"><span class=\"up-cnt\">停用账号跳过签到/任务/提醒；关闭「自动签到」不影响每日任务与抽奖</span></div>';" +
     "rows+='<div class=\"up-row\"><span class=\"up-cnt\">到期提醒：前2/1/0天12:00推送（红包≥1元、到期积分≥100分）</span></div>';" +
+    "rows+='<div class=\"up-row up-col\"><div class=\"up-cnt\" style=\"margin-bottom:6px\">上次运行明细</div><div class=\"up-run\" id=\"up-run-info\">打开面板时自动刷新</div></div>';" +
     "}" +
     "sections+='<div class=\"up-grp\">'+rows+'</div>';" +
     "}" +
@@ -406,7 +491,7 @@ function cleanMyInfoHtml(html) {
     "fetch('/unicompure/clear_sign',{method:'POST'})" +
     ".then(function(r){return r.json();})" +
     ".then(function(d){" +
-    "if(d&&d.ok){signCount=0;var c=mask.querySelector('#up-sign-cnt');if(c)c.textContent='0';showToast('已清空全部签到账号');}" +
+    "if(d&&d.ok){signCount=0;var c=mask.querySelector('#up-sign-cnt');if(c)c.textContent='0';renderAccList([]);refreshSignState();showToast('已清空全部签到账号');}" +
     "else{showToast('清空失败：'+((d&&d.err)||'未知错误'));}" +
     "}).catch(function(e){showToast('清空失败：'+(e&&e.message?e.message:'请求异常'));});" +
     "});" +
@@ -436,7 +521,43 @@ function cleanMyInfoHtml(html) {
     "var mask=ensureModal();var inputs=mask.querySelectorAll('input[data-k]');" +
     "for(var i=0;i<inputs.length;i++){var k=inputs[i].getAttribute('data-k');inputs[i].checked=!!opts[k];}" +
     "}" +
-    "function openSettings(ev){if(ev){ev.preventDefault();ev.stopPropagation();}syncModal();ensureModal().classList.add('show');}" +
+    "function escHtml(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');}" +
+    "function fmtTs(ts){if(!ts)return '';try{return new Date(Number(ts)+288e5).toISOString().slice(5,16).replace('T',' ');}catch(e){return '';}}" +
+    "function renderAccList(list){" +
+    "var box=document.getElementById('up-acc-list');if(!box)return;" +
+    "if(!list||!list.length){box.innerHTML='';return;}" +
+    "var html='';" +
+    "for(var i=0;i<list.length;i++){var a=list[i];" +
+    "var sub=a.hasOnline?'续期凭证已就绪':'未抓续期凭证（重启App补充）';" +
+    "html+='<div class=\"up-row\"><span>'+escHtml(a.label)+'<div class=\"up-sub\">'+sub+'</div></span><label class=\"up-sw\"><input type=\"checkbox\" data-acc=\"'+a.index+'\"'+(a.enabled?' checked':'')+'><span class=\"up-sl\"></span></label></div>';" +
+    "}" +
+    "box.innerHTML=html;" +
+    "var inputs=box.querySelectorAll('input[data-acc]');" +
+    "for(var j=0;j<inputs.length;j++){" +
+    "inputs[j].addEventListener('change',function(){" +
+    "var inp=this;var idx=Number(inp.getAttribute('data-acc'));var want=inp.checked;" +
+    "inp.checked=!want;" +
+    "fetch('/unicompure/account',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({index:idx,enabled:want})})" +
+    ".then(function(r){return r.json();})" +
+    ".then(function(d){" +
+    "if(d&&d.ok){renderAccList(d.accounts);showToast((want?'已启用 ':'已停用 ')+'账号 '+(idx+1));}" +
+    "else{showToast('保存失败：'+((d&&d.err)||'未知错误'));}" +
+    "}).catch(function(e){showToast('保存失败：'+(e&&e.message?e.message:'请求异常'));});" +
+    "});" +
+    "}" +
+    "}" +
+    "function refreshSignState(){" +
+    "fetch('/unicompure/status',{method:'POST'})" +
+    ".then(function(r){return r.json();})" +
+    ".then(function(d){" +
+    "if(!d||!d.ok)return;" +
+    "if(d.count!==undefined){signCount=d.count;var c=document.getElementById('up-sign-cnt');if(c)c.textContent=String(signCount);}" +
+    "renderAccList(d.accounts);" +
+    "var box=document.getElementById('up-run-info');" +
+    "if(box){box.textContent=(d.lastRun&&d.lastRun.lines&&d.lastRun.lines.length)?((d.lastRun.ts?fmtTs(d.lastRun.ts)+'\\n':'')+d.lastRun.lines.join('\\n')):'暂无运行记录';}" +
+    "}).catch(function(){});" +
+    "}" +
+    "function openSettings(ev){if(ev){ev.preventDefault();ev.stopPropagation();}syncModal();ensureModal().classList.add('show');refreshSignState();}" +
     "function findOrderTile(orderCard){" +
     "var all=orderCard.querySelectorAll('div,span,p,a');" +
     "var labelEl=null;" +
@@ -928,9 +1049,9 @@ function cleanMyWallet(obj) {
   const url = ($request && $request.url) || "";
   if (!url) return $done({});
 
-  // 1. 内置「净化设置」保存/重置/清空账号接口（http-request）
+  // 1. 内置「净化设置」保存/重置/清空账号/账号启停/状态查询接口（http-request）
   if (typeof $response === "undefined" || !$response) {
-    if (/^https:\/\/img\.client\.10010\.com\/unicompure\/(save|reset|clear_sign)(\?|$)/.test(url)) {
+    if (/^https:\/\/img\.client\.10010\.com\/unicompure\/(save|reset|clear_sign|account|status)(\?|$)/.test(url)) {
       return handleSettingsRequest(url);
     }
     return $done({});

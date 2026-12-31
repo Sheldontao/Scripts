@@ -6,6 +6,14 @@
  *  - 支持抓取 loginxx.10010.com/mobileService/onLine.htm 自动续期登录态（长期免重抓）
  *  - 自动执行新版 28 天话费红包每日签到（sixPalaceGridTurntableLottery/signin/daySign）
  *  - 自动检查并领取「月签有礼」（连续 3 个月额外红包奖励）
+ *  - 每日任务（官方 SigininApp H5 参数，开关均在 App 内「净化设置」面板）：
+ *      浏览类任务（taskType=5、showStyle=0）按官方方式 completeTask（orderId 传空串，不伪造随机 orderId）；
+ *      所有已达领奖状态（showStyle=2）的任务自动 getTaskReward 领奖（含在 App 手动做完未领的）；
+ *      视频类（taskType 1/9）与跳转/第三方类（3/8 等）不做伪完成；遇风控码 0321/0026/0021 立即停止该账号后续任务。
+ *  - 月签抽奖（默认关闭，App 面板开启）：monthSign/getMsInfo → msLottery → msLotteryResult 轮询，不消耗话费红包。
+ *  - 签到翻倍：官方需看激励视频广告取得广告 SDK orderId，不做伪提交；签到响应出现 doubleBtn 时提示去 App 手动翻倍。
+ *  - 账号级启用/停用（账号对象 enabled 字段，面板可切换）：停用账号跳过签到/任务/抽奖/到期提醒，凭证保留。
+ *  - 「EnableSign」只控制「每日签到 + 月签有礼」这一步，不再作为全局门；任务/抽奖由各自开关决定。
  *  - 自动查询最新连签进度、话费红包余额与当前积分
  *  - 到期提醒（Loon「脚本 → 本地脚本」每日 12:00 Cron 任务，参数 RemindOnly=true）：
  *      窗口：到期日前 2 天（x-2）、前 1 天（x-1）、当天（x）中午 12:00 各提醒一次，其余日期静默不推送；
@@ -47,7 +55,17 @@ function toBool(v) {
 }
 
 function parseArgs(raw) {
-  const opts = { enable: true, capture: true, remind: true, remindOnly: false, forceNotify: false };
+  const opts = {
+    enable: true,
+    capture: true,
+    remind: true,
+    remindOnly: false,
+    forceNotify: false,
+    task: true,
+    taskBrowse: true,
+    taskClaim: true,
+    monthLottery: false,
+  };
   if (typeof raw !== "string" || !raw.trim()) return opts;
   raw.split("&").forEach((pair) => {
     const idx = pair.indexOf("=");
@@ -60,6 +78,10 @@ function parseArgs(raw) {
     else if (k === "remindonly") opts.remindOnly = v;
     else if (k === "remind" || k === "enableremind") opts.remind = v;
     else if (k === "forcenotify" || k === "force") opts.forceNotify = v;
+    else if (k === "task" || k === "enabletask" || k === "autotask") opts.task = v;
+    else if (k === "taskbrowse") opts.taskBrowse = v;
+    else if (k === "taskclaim") opts.taskClaim = v;
+    else if (k === "monthlottery" || k === "enablemonthlottery") opts.monthLottery = v;
   });
   return opts;
 }
@@ -89,9 +111,17 @@ function loadConfig() {
         const en = toBool(saved.EnableSign);
         const cap = toBool(saved.SignCapture);
         const rem = toBool(saved.EnableRemind);
+        const tk = toBool(saved.EnableTask);
+        const tb = toBool(saved.TaskBrowse);
+        const tc = toBool(saved.TaskClaim);
+        const ml = toBool(saved.EnableMonthLottery);
         if (en !== null) cfg.enable = en;
         if (cap !== null) cfg.capture = cap;
         if (rem !== null) cfg.remind = rem;
+        if (tk !== null) cfg.task = tk;
+        if (tb !== null) cfg.taskBrowse = tb;
+        if (tc !== null) cfg.taskClaim = tc;
+        if (ml !== null) cfg.monthLottery = ml;
       }
     }
   } catch (e) {}
@@ -344,6 +374,7 @@ function handleCapture(cfg) {
     isNew = true;
     accounts.push({
       v: 3,
+      enabled: true,
       uid: "",
       mobile: "",
       tokenUid: "",
@@ -610,8 +641,16 @@ async function runExpiryReminder(forceNotify) {
 
   const out = [];
   const statusLines = [];
+  let ranCount = 0;
+  let skippedDisabled = 0;
   for (let i = 0; i < accounts.length; i++) {
     const acc = accounts[i];
+    if (acc.enabled === false) {
+      skippedDisabled++;
+      console.log(`[到期提醒] 账号 ${i + 1} 已停用，跳过`);
+      continue;
+    }
+    ranCount++;
     const label = accounts.length > 1 ? `账号 ${i + 1}：` : "";
     try {
       const [telRes, pts] = await Promise.all([
@@ -662,6 +701,13 @@ async function runExpiryReminder(forceNotify) {
     }
   }
 
+  if (ranCount === 0) {
+    const tip = skippedDisabled > 0 ? "全部账号已停用，本次未查询" : "无可用账号";
+    console.log(`[中国联通签到] 到期提醒：${tip}`);
+    if (forceNotify) $notification.post(NOTIFY_TITLE, "手动检查结果", tip);
+    return $done();
+  }
+
   if (!out.length) {
     const why = "今日无需提醒（不在到期前2/1/0天窗口内，或余额未达起兑线）";
     console.log(`[中国联通签到] 12点到期提醒：${why}`);
@@ -683,7 +729,243 @@ async function runExpiryReminder(forceNotify) {
   return $done();
 }
 
-async function runAccount(acc, index) {
+// ---------- 每日任务与月签抽奖（参数与状态机核对自官方 SigininApp H5 前端，代码为本仓实现） ----------
+const GAME_HOST = "https://activity.10010.com/sixPalaceGridTurntableLottery";
+const SIGN_LAST_RUN_KEY = "UNICOM_SIGN_LAST_RUN";
+const RISK_CODES = { "0321": true, "0026": true, "0021": true };
+const TASK_LIST_TYPES = ["0", "1", "2", "3", "4"];
+const TASK_TIME_BUDGET_MS = 35000;
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function queryString(params) {
+  return Object.keys(params)
+    .filter((k) => params[k] !== undefined && params[k] !== null)
+    .map((k) => encodeURIComponent(k) + "=" + encodeURIComponent(String(params[k])))
+    .join("&");
+}
+
+function rewardInnerCode(j) {
+  if (isPlainObj(j) && isPlainObj(j.data) && j.data.code !== undefined && j.data.code !== null && j.data.code !== "") {
+    return String(j.data.code);
+  }
+  return "";
+}
+
+function taskErrorInfo(j, fallback) {
+  if (isPlainObj(j)) {
+    const d = isPlainObj(j.data) ? j.data : {};
+    const outerCode = j.code !== undefined ? String(j.code) : "";
+    const innerCode = rewardInnerCode(j);
+    const msg = d.desc || j.desc || j.msg || "";
+    if (RISK_CODES[outerCode] || RISK_CODES[innerCode]) {
+      return { risk: true, msg: msg || outerCode || innerCode };
+    }
+    if (msg) return { risk: false, msg };
+    if (outerCode) return { risk: false, msg: "code=" + outerCode };
+    if (innerCode) return { risk: false, msg: "code=" + innerCode };
+  }
+  return { risk: false, msg: fallback || "请求失败" };
+}
+
+// 官方 taskList 来源：type 0 主任务、1 气泡、2 页签（data.tagList[].taskDTOList）、3 弹窗、4 推荐；按 id 合并去重
+async function fetchAllTasks(acc) {
+  const byId = new Map();
+  let okSources = 0;
+  for (let i = 0; i < TASK_LIST_TYPES.length; i++) {
+    const res = await httpRequest("GET", {
+      url: GAME_HOST + "/task/taskList?type=" + encodeURIComponent(TASK_LIST_TYPES[i]),
+      headers: buildSignHeaders(acc, false),
+      timeout: 10000,
+    });
+    const j = safeParse(res.body);
+    if (!res.err && isPlainObj(j) && String(j.code) === "0000" && isPlainObj(j.data)) {
+      okSources++;
+      const items = [];
+      if (Array.isArray(j.data.taskList)) items.push.apply(items, j.data.taskList);
+      if (Array.isArray(j.data.tagList)) {
+        j.data.tagList.forEach((g) => {
+          if (isPlainObj(g) && Array.isArray(g.taskDTOList)) items.push.apply(items, g.taskDTOList);
+        });
+      }
+      items.forEach((it) => {
+        if (!isPlainObj(it) || it.id === undefined || it.id === null || String(it.id) === "") return;
+        const key = String(it.id);
+        const prev = byId.get(key);
+        if (!prev) {
+          byId.set(key, it);
+        } else if (String(it.showStyle) === "2" || String(prev.showStyle) !== "2") {
+          byId.set(key, Object.assign({}, prev, it));
+        }
+      });
+    }
+    if (i < TASK_LIST_TYPES.length - 1) await sleep(150);
+  }
+  if (okSources === 0) return null;
+  return Array.from(byId.values());
+}
+
+async function runDailyTasks(acc, cfg, notes) {
+  const deadline = Date.now() + TASK_TIME_BUDGET_MS;
+  let tasks = await fetchAllTasks(acc);
+  if (!tasks) {
+    notes.push("每日任务：列表获取失败");
+    return;
+  }
+
+  const summaries = [];
+  let doneOk = 0;
+  let riskHit = null;
+
+  // 1. 浏览类任务（taskType=5、showStyle=0）：官方客户端直接 completeTask，orderId 传空串
+  if (cfg.taskBrowse) {
+    const browseTargets = tasks.filter((t) => String(t.showStyle) === "0" && String(t.taskType) === "5" && t.id);
+    for (let i = 0; i < browseTargets.length && i < 15; i++) {
+      if (Date.now() > deadline) break;
+      const t = browseTargets[i];
+      const res = await httpRequest("GET", {
+        url: GAME_HOST + "/task/completeTask?" + queryString({ taskId: t.id, orderId: "", systemCode: "QDQD" }),
+        headers: buildSignHeaders(acc, false),
+        timeout: 10000,
+      });
+      const j = safeParse(res.body);
+      if (!res.err && isPlainObj(j) && String(j.code) === "0000") {
+        doneOk++;
+      } else {
+        const info = res.err ? { risk: false, msg: res.err } : taskErrorInfo(j, "HTTP " + res.status);
+        if (info.risk) {
+          riskHit = info.msg;
+          break;
+        }
+        console.log(`[每日任务] 浏览任务提交未成功：${info.msg}`);
+      }
+      await sleep(400);
+    }
+    if (doneOk > 0) summaries.push(`完成浏览 ${doneOk} 项`);
+  }
+
+  // 2. 提交后等待后端入账并刷新列表，让新变为可领奖状态的任务进入领取
+  if (doneOk > 0 && cfg.taskClaim && !riskHit && Date.now() <= deadline) {
+    await sleep(1500);
+    const refreshed = await fetchAllTasks(acc);
+    if (refreshed) tasks = refreshed;
+  }
+
+  // 3. 领取已达领奖状态（showStyle=2）的奖励（官方 getTaskReward 只传 taskId=item.id）
+  const claimTargets = tasks.filter((t) => String(t.showStyle) === "2" && t.id);
+  const prizes = [];
+  let claimFail = "";
+  if (cfg.taskClaim) {
+    for (let i = 0; i < claimTargets.length && i < 30; i++) {
+      if (Date.now() > deadline || riskHit) break;
+      const t = claimTargets[i];
+      const res = await httpRequest("GET", {
+        url: GAME_HOST + "/task/getTaskReward?" + queryString({ taskId: t.id }),
+        headers: buildSignHeaders(acc, false),
+        timeout: 10000,
+      });
+      const j = safeParse(res.body);
+      const innerCode = rewardInnerCode(j);
+      const innerOk = innerCode === "" || innerCode === "0000";
+      if (!res.err && isPlainObj(j) && String(j.code) === "0000" && innerOk) {
+        const d = isPlainObj(j.data) ? j.data : {};
+        const prize = [d.prizeCount, d.prizeName]
+          .filter((x) => x !== undefined && x !== null && String(x) !== "")
+          .join("");
+        prizes.push(prize || t.taskName || "奖励");
+      } else {
+        const info = res.err ? { risk: false, msg: res.err } : taskErrorInfo(j, "HTTP " + res.status);
+        if (info.risk) {
+          riskHit = info.msg;
+          break;
+        }
+        if (!claimFail) claimFail = info.msg;
+      }
+      await sleep(250);
+    }
+  }
+
+  if (prizes.length) {
+    const freq = {};
+    const order = [];
+    prizes.forEach((p) => {
+      const k = String(p);
+      if (!(k in freq)) order.push(k);
+      freq[k] = (freq[k] || 0) + 1;
+    });
+    const parts = order.slice(0, 2).map((k) => (freq[k] > 1 ? `${k}×${freq[k]}` : k));
+    summaries.push(`领奖 ${prizes.length} 项（${parts.join("、")}${order.length > 2 ? "等" : ""}）`);
+  } else if (claimTargets.length && cfg.taskClaim && claimFail) {
+    summaries.push(`领奖失败（${claimFail}）`);
+  }
+
+  const manualCount = tasks.filter((t) => String(t.showStyle) === "0" && String(t.taskType) !== "5").length;
+  if (manualCount) console.log(`[每日任务] ${manualCount} 个视频/跳转/第三方任务需手动完成，已跳过伪提交`);
+
+  if (riskHit) {
+    summaries.push(`触发风控提示（${riskHit}），已停止后续任务，建议进 App 手动查看`);
+  }
+  if (!summaries.length) summaries.push("无待办");
+  notes.push("每日任务：" + summaries.join("，"));
+}
+
+// 官方月签抽奖：只消耗完成连签周期赠送的抽奖机会，不扣话费红包
+async function runMonthLottery(acc) {
+  const infoRes = await httpRequest("GET", {
+    url: GAME_HOST + "/monthSign/getMsInfo",
+    headers: buildSignHeaders(acc, false),
+    timeout: 10000,
+  });
+  const info = safeParse(infoRes.body);
+  if (infoRes.err || !isPlainObj(info)) return "月签抽奖：状态查询失败";
+  if (String(info.code) === "1005") return "月签抽奖：活动未开始";
+  if (String(info.code) !== "0000" || !isPlainObj(info.data)) {
+    return `月签抽奖：状态异常（${info.desc || info.code || "未知"}）`;
+  }
+  if (String(info.data.isLottery) !== "0") return "月签抽奖：无剩余次数";
+
+  const drawRes = await httpRequest("GET", {
+    url: GAME_HOST + "/monthSign/msLottery",
+    headers: buildSignHeaders(acc, false),
+    timeout: 10000,
+  });
+  const draw = safeParse(drawRes.body);
+  if (drawRes.err || !isPlainObj(draw)) return "月签抽奖：提交失败";
+  if (String(draw.code) === "1001") return "月签抽奖：次数不足";
+  if (String(draw.code) === "1002") return "月签抽奖：活动未开始";
+  if (String(draw.code) !== "0000" || !isPlainObj(draw.data) || !draw.data.uuid) {
+    return `月签抽奖：未抽成（${draw.desc || draw.code || "未知"}）`;
+  }
+
+  const uuid = String(draw.data.uuid);
+  await sleep(1000);
+  for (let i = 0; i < 5; i++) {
+    const rRes = await httpRequest("GET", {
+      url: GAME_HOST + "/monthSign/msLotteryResult?uuid=" + encodeURIComponent(uuid),
+      headers: buildSignHeaders(acc, false),
+      timeout: 10000,
+    });
+    const r = safeParse(rRes.body);
+    if (isPlainObj(r) && String(r.code) === "0000" && isPlainObj(r.data)) {
+      if (String(r.data.isWin) === "0") {
+        const body = isPlainObj(r.data.body) ? r.data.body : {};
+        return `月签抽奖：中奖 ${body.prizeName || "奖品已发放"}`;
+      }
+      if (String(r.data.isWin) === "1") return "月签抽奖：未中奖";
+    }
+    if (!isPlainObj(r) || String(r.code) !== "0004") {
+      const info2 = isPlainObj(r) ? taskErrorInfo(r, "结果查询失败") : { risk: false, msg: rRes.err || "HTTP " + rRes.status };
+      return `月签抽奖：结果异常（${info2.msg}）`;
+    }
+    if (i < 4) await sleep(1000);
+  }
+  return "月签抽奖：结果确认超时（请去 App 我的礼包查看）";
+}
+
+async function runAccount(acc, index, cfg) {
+  cfg = cfg || loadConfig();
   const label = `账号 ${index + 1}`;
   const notes = [];
 
@@ -693,92 +975,114 @@ async function runAccount(acc, index) {
     console.log(`[${label}] 续期提示: ${ref.reason}`);
   }
 
-  // 2. 查询连续签到状态
+  // 2. 查询连续签到状态（纯任务模式下尽力而为，查询失败不阻断每日任务）
   const imei = encodeURIComponent(acc.deviceCode || "");
   const contUrl = `https://activity.10010.com/sixPalaceGridTurntableLottery/signin/getContinuous?taskId=&channel=shouye&imei=${imei}`;
   let contRes = await httpRequest("GET", { url: contUrl, headers: buildSignHeaders(acc, false) });
-  if (contRes.err) {
-    return `${label}：查询失败（${contRes.err}）`;
-  }
   let contJson = safeParse(contRes.body);
-  if (!isPlainObj(contJson) || contJson.code !== "0000" || !isPlainObj(contJson.data)) {
+  let contData = isPlainObj(contJson) && contJson.code === "0000" && isPlainObj(contJson.data) ? contJson.data : null;
+  if (!contData && cfg.enable) {
+    if (contRes.err) {
+      return `${label}：查询失败（${contRes.err}）`;
+    }
     const desc = (contJson && (contJson.desc || contJson.msg || contJson.code)) || `HTTP ${contRes.status}`;
     return `${label}：登录态可能失效（${desc}），请开启抓包并重进一次联通`;
   }
 
-  let contData = contJson.data;
-  const todaySigned = String(contData.todayIsSignIn || "").toLowerCase() === "y";
+  // 3. 签到与月签有礼（只受「启用自动签到与月签有礼」控制）
+  if (cfg.enable) {
+    const todaySigned = contData ? String(contData.todayIsSignIn || "").toLowerCase() === "y" : false;
 
-  // 3. 若未签到，执行每日签到（官方前端 channelFlag 为 undefined 会被 qs.stringify 省略，传空值会触发后端正则校验）
-  if (!todaySigned) {
-    let signRes = await httpRequest("POST", {
-      url: "https://activity.10010.com/sixPalaceGridTurntableLottery/signin/daySign",
-      headers: buildSignHeaders(acc, true),
-      body: "shareCl=&shareCode=",
-    });
-    let signJson = safeParse(signRes.body);
-    if (
-      !signRes.err &&
-      isPlainObj(signJson) &&
-      signJson.code !== "0000" &&
-      /必须包含字母/.test(String(signJson.desc || signJson.msg || ""))
-    ) {
-      signRes = await httpRequest("POST", {
+    // 若未签到，执行每日签到（官方前端 channelFlag 为 undefined 会被 qs.stringify 省略，传空值会触发后端正则校验）
+    if (!todaySigned && contData) {
+      let signRes = await httpRequest("POST", {
         url: "https://activity.10010.com/sixPalaceGridTurntableLottery/signin/daySign",
         headers: buildSignHeaders(acc, true),
-        body: "",
+        body: "shareCl=&shareCode=",
       });
-      signJson = safeParse(signRes.body);
-    }
-    if (!signRes.err && isPlainObj(signJson) && signJson.code === "0000") {
-      const sd = signJson.data || {};
-      const prizeText = [sd.prizeCount, sd.prizeName].filter(Boolean).join("") || "奖励已到账";
-      notes.push(`签到成功（+${prizeText}）`);
-      // 重新拉取最新连续天数
-      const contRes2 = await httpRequest("GET", { url: contUrl, headers: buildSignHeaders(acc, false) });
-      const contJson2 = safeParse(contRes2.body);
-      if (isPlainObj(contJson2) && contJson2.code === "0000" && isPlainObj(contJson2.data)) {
-        contData = contJson2.data;
+      let signJson = safeParse(signRes.body);
+      if (
+        !signRes.err &&
+        isPlainObj(signJson) &&
+        signJson.code !== "0000" &&
+        /必须包含字母/.test(String(signJson.desc || signJson.msg || ""))
+      ) {
+        signRes = await httpRequest("POST", {
+          url: "https://activity.10010.com/sixPalaceGridTurntableLottery/signin/daySign",
+          headers: buildSignHeaders(acc, true),
+          body: "",
+        });
+        signJson = safeParse(signRes.body);
       }
-    } else {
-      const msg = (signJson && (signJson.desc || signJson.msg || signJson.code)) || signRes.err || `HTTP ${signRes.status}`;
-      notes.push(`签到失败（${msg}）`);
+      if (!signRes.err && isPlainObj(signJson) && signJson.code === "0000") {
+        const sd = signJson.data || {};
+        const prizeText = [sd.prizeCount, sd.prizeName].filter(Boolean).join("") || "奖励已到账";
+        const doubleTip = isPlainObj(sd.doubleBtn) && sd.doubleBtn.taskId ? "（App内有签到翻倍，需手动看激励视频）" : "";
+        notes.push(`签到成功（+${prizeText}）${doubleTip}`);
+        // 重新拉取最新连续天数
+        const contRes2 = await httpRequest("GET", { url: contUrl, headers: buildSignHeaders(acc, false) });
+        const contJson2 = safeParse(contRes2.body);
+        if (isPlainObj(contJson2) && contJson2.code === "0000" && isPlainObj(contJson2.data)) {
+          contData = contJson2.data;
+        }
+      } else {
+        const msg = (signJson && (signJson.desc || signJson.msg || signJson.code)) || signRes.err || `HTTP ${signRes.status}`;
+        notes.push(`签到失败（${msg}）`);
+      }
+    } else if (contData) {
+      notes.push("今日已签");
     }
-  } else {
-    notes.push("今日已签");
+
+    // 4. 自动检查并领取「月签有礼」（连续 3 个月额外话费红包）
+    const monthRes = await httpRequest("GET", {
+      url: "https://activity.10010.com/sixPalaceGridTurntableLottery/floor/getMonthSign",
+      headers: buildSignHeaders(acc, false),
+    });
+    const monthJson = safeParse(monthRes.body);
+    if (
+      !monthRes.err &&
+      isPlainObj(monthJson) &&
+      monthJson.code === "0000" &&
+      isPlainObj(monthJson.data) &&
+      Array.isArray(monthJson.data.taskList)
+    ) {
+      const pending = monthJson.data.taskList.filter(
+        (t) => isPlainObj(t) && String(t.taskStatus) === "1" && t.taskId && t.id
+      );
+      for (let i = 0; i < pending.length; i++) {
+        const item = pending[i];
+        const rewardUrl =
+          `https://activity.10010.com/sixPalaceGridTurntableLottery/task/getTaskReward` +
+          `?taskId=${encodeURIComponent(item.taskId)}&taskType=30&id=${encodeURIComponent(item.id)}`;
+        const rwRes = await httpRequest("GET", { url: rewardUrl, headers: buildSignHeaders(acc, false) });
+        const rwJson = safeParse(rwRes.body);
+        const innerCode = rwJson && rwJson.data && rwJson.data.code;
+        if (!rwRes.err && isPlainObj(rwJson) && rwJson.code === "0000" && (!innerCode || innerCode === "0000")) {
+          notes.push(`月签${item.taskName || ""}已领`);
+        }
+      }
+    }
   }
 
-  // 4. 自动检查并领取「月签有礼」（连续 3 个月额外话费红包）
-  const monthRes = await httpRequest("GET", {
-    url: "https://activity.10010.com/sixPalaceGridTurntableLottery/floor/getMonthSign",
-    headers: buildSignHeaders(acc, false),
-  });
-  const monthJson = safeParse(monthRes.body);
-  if (
-    !monthRes.err &&
-    isPlainObj(monthJson) &&
-    monthJson.code === "0000" &&
-    isPlainObj(monthJson.data) &&
-    Array.isArray(monthJson.data.taskList)
-  ) {
-    const pending = monthJson.data.taskList.filter(
-      (t) => isPlainObj(t) && String(t.taskStatus) === "1" && t.taskId && t.id
-    );
-    for (let i = 0; i < pending.length; i++) {
-      const item = pending[i];
-      const rewardUrl =
-        `https://activity.10010.com/sixPalaceGridTurntableLottery/task/getTaskReward` +
-        `?taskId=${encodeURIComponent(item.taskId)}&taskType=30&id=${encodeURIComponent(item.id)}`;
-      const rwRes = await httpRequest("GET", { url: rewardUrl, headers: buildSignHeaders(acc, false) });
-      const rwJson = safeParse(rwRes.body);
-      const innerCode = rwJson && rwJson.data && rwJson.data.code;
-      if (!rwRes.err && isPlainObj(rwJson) && rwJson.code === "0000" && (!innerCode || innerCode === "0000")) {
-        notes.push(`月签${item.taskName || ""}已领`);
-      }
+  // 5. 每日任务（独立开关，受 EnableTask 总开关控制）
+  if (cfg.task) {
+    try {
+      await runDailyTasks(acc, cfg, notes);
+    } catch (e) {
+      notes.push(`每日任务异常（${e && e.message ? e.message : String(e)}）`);
     }
   }
 
-  // 5. 查询话费红包余额与积分
+  // 6. 月签抽奖（默认关闭）
+  if (cfg.monthLottery) {
+    try {
+      notes.push(await runMonthLottery(acc));
+    } catch (e) {
+      notes.push(`月签抽奖异常（${e && e.message ? e.message : String(e)}）`);
+    }
+  }
+
+  // 7. 查询话费红包余额与积分（放在任务/抽奖之后，余额含本次新领）
   const [telRes, intRes] = await Promise.all([
     httpRequest("POST", {
       url: "https://act.10010.com/SigninApp/convert/getTelephone",
@@ -793,7 +1097,7 @@ async function runAccount(acc, index) {
 
   const telJson = safeParse(telRes.body);
   const intJson = safeParse(intRes.body);
-  const days = contData.continueCountCur || contData.continueCount || "";
+  const days = contData ? contData.continueCountCur || contData.continueCount || "" : "";
   if (days) {
     notes.push(`连签 ${days} 天`);
   }
@@ -832,9 +1136,9 @@ const CAPTURE_URL_RE =
     return await runExpiryReminder(cfg.forceNotify);
   }
 
-  // 定时/手动签到模式
-  if (!cfg.enable) {
-    console.log("[中国联通签到] 自动签到开关已关闭，跳过本次运行");
+  // 定时/手动模式：EnableSign 只控签到步骤，任务/抽奖各自开关决定；三者全关才跳过
+  if (!cfg.enable && !cfg.task && !cfg.monthLottery) {
+    console.log("[中国联通签到] 自动签到、每日任务与月签抽奖均已关闭，跳过本次运行");
     return $done();
   }
 
@@ -846,11 +1150,23 @@ const CAPTURE_URL_RE =
     return $done();
   }
 
-  console.log(`[中国联通签到] 开始执行，共 ${accounts.length} 个账号`);
+  const activeCount = accounts.filter((a) => a.enabled !== false).length;
+  if (activeCount === 0) {
+    const tip = "全部账号已在净化设置中停用";
+    console.log(`[中国联通签到] ${tip}`);
+    $notification.post(NOTIFY_TITLE, "已跳过运行", `${tip}，开启任意账号后恢复`);
+    return $done();
+  }
+
+  console.log(`[中国联通签到] 开始执行，启用 ${activeCount} / 共 ${accounts.length} 个账号`);
   const lines = [];
   for (let i = 0; i < accounts.length; i++) {
+    if (accounts[i].enabled === false) {
+      console.log(`[中国联通签到] 账号 ${i + 1} 已停用，跳过`);
+      continue;
+    }
     try {
-      const line = await runAccount(accounts[i], i);
+      const line = await runAccount(accounts[i], i, cfg);
       lines.push(line);
       console.log(line);
     } catch (e) {
@@ -859,9 +1175,15 @@ const CAPTURE_URL_RE =
       console.log(errLine);
     }
   }
+  if (activeCount < accounts.length) {
+    lines.push(`（已跳过停用账号 ${accounts.length - activeCount} 个）`);
+  }
 
-  // 回写续期后的新 Cookie
+  // 回写续期后的新 Cookie（保留各账号 enabled 字段）
   saveAccounts(accounts);
+  try {
+    $persistentStore.write(JSON.stringify({ ts: Date.now(), lines: lines.slice(0, 20) }), SIGN_LAST_RUN_KEY);
+  } catch (e) {}
 
   $notification.post(NOTIFY_TITLE, "", lines.join("\n"));
   return $done();
