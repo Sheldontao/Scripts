@@ -5,7 +5,7 @@
 #!homepage=https://github.com/Sheldontao/Scripts
 #!raw-url=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xiaohongshu.plugin
 #!loon_version = 3.5.1(983)
-#!date = 2026-12-28 14:34:24
+#!date = 2026-12-31
 
 
 [Argument]
@@ -91,26 +91,28 @@ response if ${url} ~= /^https?:\/\/(edith|rec|www)\.(xiaohongshu|rnote)\.com\/ap
 # 评论区图片水印屏蔽
 request if ${url} ~= /^https?:\/\/ci\.(xiaohongshu|rnote)\.com\/system_config\/watermark/i then reject_img(200)
 
+# 搜索页 AI 总结卡移除（开关参数由 Rewrite 直接绑定）
+response if ${xhs_search_ai_card} == true && ${url} ~= /^https?:\/\/(?:so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/notes(?:\?|$)/i then response.json.delete("data.onebox")
+
+# 详情/信息流固定解锁（无水印保存/下载按钮/复制选项/投票标签，固定 JSON 改写交给 Rewrite）
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note(\/imagefeed|\/feed|\/videofeed\?)/i then response.json.jq(`if (.data | type) == "array" and (.data | length) > 0 then if (((.data[0].note_list | type) == "array") or ((.data[0].note_list != null) and (.data[0].note_list != false))) then if ((.data[0].note_list | type) == "array" and (.data[0].note_list | length) > 0) then .data[0].note_list |= map(if (. | type) == "object" then ((if (.media_save_config | type) == "object" then .media_save_config.disable_save = false | .media_save_config.disable_watermark = true | .media_save_config.disable_weibo_cover = true else . end) | (if ((.share_info.function_entries | type) == "array") and (.share_info.function_entries | length) > 0 and (.share_info.function_entries[0].type != "video_download") then .share_info.function_entries = ([{"type":"video_download"}] + .share_info.function_entries) else . end) | (if (.function_switch | type) == "array" then .function_switch |= map(if (.type == "image_download" or .type == "video_download") then (.enable = true | if (.reason | type) == "string" and (.reason | length) > 0 then del(.reason) else . end) else . end) else . end) | (.note_text_press_options |= (if (. | type) != "array" then [{"key":"copy","extra":""}] elif (map(select(.key == "copy")) | length) > 0 then . else . + [{"key":"copy","extra":""}] end)) | (if (.note | type) == "object" then .note.note_text_press_options |= (if (. | type) != "array" then [{"key":"copy","extra":""}] elif (map(select(.key == "copy")) | length) > 0 then . else . + [{"key":"copy","extra":""}] end) else . end) | (if .hash_tag then .hash_tag |= map(select(.type != "interact_vote")) else . end)) else . end) else . end else .data |= map(if (. | type) == "object" then ((if (.media_save_config | type) == "object" then .media_save_config.disable_save = false | .media_save_config.disable_watermark = true | .media_save_config.disable_weibo_cover = true else . end) | (if ((.share_info.function_entries | type) == "array") and (.share_info.function_entries | length) > 0 and (.share_info.function_entries[0].type != "video_download") then .share_info.function_entries = ([{"type":"video_download"}] + .share_info.function_entries) else . end) | (if (.function_switch | type) == "array" then .function_switch |= map(if (.type == "image_download" or .type == "video_download") then (.enable = true | if (.reason | type) == "string" and (.reason | length) > 0 then del(.reason) else . end) else . end) else . end) | (.note_text_press_options |= (if (. | type) != "array" then [{"key":"copy","extra":""}] elif (map(select(.key == "copy")) | length) > 0 then . else . + [{"key":"copy","extra":""}] end)) | (if (.note | type) == "object" then .note.note_text_press_options |= (if (. | type) != "array" then [{"key":"copy","extra":""}] elif (map(select(.key == "copy")) | length) > 0 then . else . + [{"key":"copy","extra":""}] end) else . end) | (if .hash_tag then .hash_tag |= map(select(.type != "interact_vote")) else . end)) else . end) end else . end`)
+
+# 视频保存接口固定解除下载禁用（与 JS 幂等）
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/video\/save/i then response.json.jq(`if (.data | type) == "object" and .data.disable then .data.status = 2 | del(.data.disable, .data.msg) else . end`)
+
 [Script]
-# 详情预加载屏蔽词过滤
-response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/detailfeed\/preload/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js", {${xhs_des_regex}, ${xhs_loglevel}}) with tag="小红书preload屏蔽词过滤", requires_body=true
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/detailfeed\/preload/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js?v=20261231", {${xhs_des_regex}, ${xhs_hard_block}, ${xhs_loglevel}}) with tag="小红书preload屏蔽词过滤", requires_body=true
 
-# 信息流,homefeed regex过滤，图片水印
-response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/homefeed/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js", {${xhs_des_regex}, ${xhs_nickname_regex}, ${xhs_counts_threshold}, ${xhs_comment_like_ratio_threshold}, ${xhs_loglevel}}) with tag="小红书首页流regex过滤", requires_body=true
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/homefeed/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js?v=20261231", {${xhs_des_regex}, ${xhs_nickname_regex}, ${xhs_counts_threshold}, ${xhs_comment_like_ratio_threshold}, ${xhs_loglevel}}) with tag="小红书首页流regex过滤", requires_body=true
 
-# 搜索页
-response if ${url} ~= /^https?:\/\/(?:so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/notes/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js", {${xhs_search_ai_card}, ${xhs_search_des_regex}, ${xhs_search_nickname_regex}, ${xhs_comment_like_ratio_threshold}, ${xhs_general_comment_like_ratio_threshold}, ${xhs_general_counts_threshold}, ${xhs_loglevel}}) with tag="小红书搜索页", requires_body=true
+response if ${url} ~= /^https?:\/\/(?:so|edith)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/search\/notes/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js?v=20261231", {${xhs_search_ai_card}, ${xhs_search_des_regex}, ${xhs_search_nickname_regex}, ${xhs_counts_threshold}, ${xhs_comment_like_ratio_threshold}, ${xhs_general_comment_like_ratio_threshold}, ${xhs_general_counts_threshold}, ${xhs_loglevel}}) with tag="小红书搜索页", requires_body=true
 
-# 实况、图片、视频水印
-response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note(\/imagefeed|\/live_photo\/save|\/feed|\/videofeed\?)/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js", {${xhs_des_regex}, ${xhs_image_quality}, ${xhs_hard_block}, ${xhs_loglevel}}) with tag="图片水印视频水印", requires_body=true
-# 视频保存：命中详情正则时解除限制并按开关硬屏蔽
-response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/video\/save/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js", {${xhs_des_regex}, ${xhs_hard_block}, ${xhs_loglevel}}) with tag="小红书视频保存硬屏蔽", requires_body=true
-# 评论区Regex、图片、live图水印，表情包下载
-response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/comment(\/list|\/sub_comments)/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js", {${xhs_loglevel}, ${xhs_comment_regex}}) with tag="小红书评论区Regex/去水印存储", requires_body=true
-response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/interaction\/comment\/video\/download/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js", {${xhs_loglevel}}) with tag="小红书评论区去水印下载", requires_body=true
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note(\/imagefeed|\/live_photo\/save|\/feed|\/videofeed\?)/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js?v=20261231", {${xhs_des_regex}, ${xhs_image_quality}, ${xhs_hard_block}, ${xhs_loglevel}}) with tag="图片水印视频水印", requires_body=true
 
-# =====================================
-# MITM：中间人攻击，解密/跳过相关域名的内容，"-"开头为跳过
-# =====================================
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/video\/save/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js?v=20261231", {${xhs_des_regex}, ${xhs_hard_block}, ${xhs_loglevel}}) with tag="小红书视频保存硬屏蔽", requires_body=true
+
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/note\/comment(\/list|\/sub_comments)/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js?v=20261231", {${xhs_loglevel}, ${xhs_comment_regex}}) with tag="小红书评论区Regex/去水印存储", requires_body=true
+response if ${url} ~= /^https?:\/\/(?:edith|rec|www)\.(xiaohongshu|rnote)\.com\/api\/sns\/v\d+\/interaction\/comment\/video\/download/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/xhs/xhs.js?v=20261231", {${xhs_loglevel}}) with tag="小红书评论区去水印下载", requires_body=true
+
 [MITM]
 hostname = edith.xiaohongshu.com, www.xiaohongshu.com, ci.xiaohongshu.com, rec.xiaohongshu.com, so.xiaohongshu.com, api.xiaohongshu.com, gslb.xiaohongshu.com, mediacloud.xiaohongshu.com, *.xhscdn.com, edith.rnote.com, www.rnote.com, ci.rnote.com, so.rnote.com, rec.rnote.com, api.rnote.com, gslb.rnote.com, mediacloud.rnote.com

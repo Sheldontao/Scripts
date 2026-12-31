@@ -1,18 +1,22 @@
 #!name=哲野同学
-#!desc=全新版本jq重写\n(ps:当loon关闭时，xxx直连会有httpdns请求，之后即使开启loon规则，已经读取的ip直连仍然会导致部分去广告失败。可以shortcuts设置一个automation，点击xxx后立即启动loon规则代理)\n增添空白提示字段防止检测\n10.88.0版本(最近的无横幅图标)\nminimum vote/collect/comment count; filter “游览”tag; filter "1小时前"tag; add loglevel\n占位卡片改用缓存的真实卡片克隆+改写文案，新版知乎不再因硬编码UI字段而渲染异常。\n\n需手动在本地分流规则添加以下内容(优先级问题):\nIP-CIDR,103.41.167.237/32,REJECT,no-resolve\nIP-CIDR,118.89.204.198/32,REJECT,no-resolve\nIP-CIDR6,2402:4e00:1200:ed00:0:9089:6dac:96b6/128,REJECT,no-resolve\n如果还是有广告查看请求中是否有http+ip，使用这个规则：^http:\/\/[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+){1,4}(:\d+)?\/\w+\/resolv reject-200
+#!desc=知乎净化（精简 Loon 版：固定改写与会员开关由新版 Rewrite 处理，参数化正则/关键词/阈值由精简 JS 处理）\n(ps:当loon关闭时直连会走httpdns，建议保持本地分流规则或配置快捷指令启动代理)\n占位卡片使用真实首条卡片克隆改写文案，避免新版知乎渲染异常。
 #!openUrl=https://github.com/blackmatrix7/ios_rule_script
 #!author=blackmatrix7, leo
-#!homepage=https://github.com/blackmatrix7/ios_rule_script
+#!homepage=https://github.com/Sheldontao/Scripts/blob/main/loon/zhihu/zheye.lnplugin
 #!icon=https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/refs/heads/master/script/zheye/zheye.png
-#!date=2026.06.19
+#!loon_version = 3.5.1(983)
+#!date=2026-12-31
 #!version= zhihu: 10.100.0
 
 [Argument]
 LogLevel = select, "INFO", "WARN", "ERROR", "DEBUG", tag=zheye日志等级
-Threshold = input, "10,10,0", tag=minimum vote/collect/comment
-KeywordBlock = input, "["吴京","华为"]", tag=推荐页关键词列表
+Threshold = input, "50,0,0", tag=minimum vote/collect/comment, desc=默认50,0,0保持原实际过滤强度（旧版参数因语法未传入生效）
+KeywordBlock = input, "[]", tag=推荐页关键词列表, desc=默认[]保持原实际行为（旧版未传入生效），如需关键词过滤填JSON数组如 ["词1","词2"]
 CustomTags = input, "付费内容:查看完整内容|查看全部章节;营销推广:ad-link-card|xg.zhihu.com|营销平台;购物推广:mcn-link-card", tag=自定义内容标签
 Config = select, "Argument","PersistentStore", tag=配置读取方式
+FakeVip = switch, true, tag=解锁本地会员标识, desc=开启时在个人资料接口写入本地VIP标识（由Rewrite直接处理）
+RemoveFeedTabs = input, "", tag=隐藏推荐页指定Tab, desc=按名称隐藏Tab（逗号分隔，如：直播,热榜）；留空保持原样
+
 [Rule]
 # 拦截HTTP DNS
 IP-CIDR, 103.41.167.237/32, REJECT, no-resolve
@@ -47,89 +51,83 @@ DOMAIN,duga.zhihu.com,REJECT
 DOMAIN,apm.zhihu.com,REJECT
 DOMAIN,zxid-m.mobileservice.cn,REJECT
 
-
 [Rewrite]
 # --- 首页 & 全局净化 ---
 # 悬浮图标、顶部横幅、开屏广告、关注页推荐、热榜直播、弹窗等
-^https?:\/\/api\.zhihu\.com\/commercial_api\/ reject-dict
-^https?:\/\/api\.zhihu\.com\/content-distribution-core\/bubble\/common\/settings reject-dict
-^https?:\/\/api\.zhihu\.com\/(moments\/lastread|drama\/hot-drama-list|root\/window) reject-dict
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/commercial_api\//i then reject_dict(200)
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/content-distribution-core\/bubble\/common\/settings/i then reject_dict(200)
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/(moments\/lastread|drama\/hot-drama-list|root\/window)/i then reject_dict(200)
 # --- 会员页面 ---
 # 屏蔽弹窗、悬浮动图、精简顶部横幅
-^https?:\/\/api\.zhihu\.com\/(bazaar\/float_window|market\/popovers_v\d) reject-dict
-^https?:\/\/api\.zhihu\.com\/bazaar\/vip_tab\/header response-body-json-jq 'del(.activity_banner, .activity_window, .vip_tip)'
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/(bazaar\/float_window|market\/popovers_v\d)/i then reject_dict(200)
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/bazaar\/vip_tab\/header/i then response.json.jq(`del(.activity_banner, .activity_window, .vip_tip)`)
 # --- 我的页面 ---
 # 移除冗余的引导、入口和会员卡片
-^https?:\/\/api\.zhihu\.com\/(me\/guides|people\/homepage_entry_v\d|unlimited\/go\/my_card) reject-200
-^https?:\/\/www\.zhihu\.com\/appview\/v\d\/zhmore reject-200
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/(me\/guides|people\/homepage_entry_v\d|unlimited\/go\/my_card)/i then reject(200)
+request if ${url} ~= /^https?:\/\/www\.zhihu\.com\/appview\/v\d\/zhmore/i then reject(200)
 # --- 搜索页净化 ---
 # 1. 直接拦截热搜（热榜）
-^https?:\/\/api\.zhihu\.com\/search\/hot_search reject-dict
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/search\/hot_search/i then reject_dict(200)
 # 2. 搜索框预置词：保留普通关键词，剔除广告推广词
-^https?:\/\/api\.zhihu\.com\/search\/preset_words response-body-json-jq '.preset_words.words |= map(select(.type == "general"))'
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/search\/preset_words/i then response.json.jq(`.preset_words.words |= map(select(.type == "general"))`)
 # 3. 搜索建议：剔除带有商业广告标记的建议词
 #^https?:\/\/api\.zhihu\.com\/search\/recommend_query response-body-json-jq '.recommend_queries.queries |= map(select(has("ad_commercial_json") | not))'
-^https?:\/\/api\.zhihu\.com\/search\/recommend_query response-body-json-jq '.recommend_queries.queries = [] | .switch_off = true'
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/search\/recommend_query/i then response.json.jq(`.recommend_queries.queries = [] | .switch_off = true`)
 # 4. 相关搜索（文章/回答底部）
-^https?:\/\/www\.zhihu\.com\/api\/v\d+\/search\/related_queries\/(article|answer)\/\d+ reject-dict
+request if ${url} ~= /^https?:\/\/www\.zhihu\.com\/api\/v\d+\/search\/related_queries\/(article|answer)\/\d+/i then reject_dict(200)
 # --- 回答详情页 ---
 # 屏蔽评论区顶部Header、相关建议、关联话题
-^https?:\/\/api\.zhihu\.com\/comment_v\d\/(articles|answers)\/\d+\/list-headers reject-dict
-^https?:\/\/api\.zhihu\.com\/prague\/related_suggestion_native\/feed reject-dict
-^https?:\/\/api\.zhihu\.com\/v\d+\.1\/topics\/answer\/\d+\/relation reject-dict
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/comment_v\d\/(articles|answers)\/\d+\/list-headers/i then reject_dict(200)
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/prague\/related_suggestion_native\/feed/i then reject_dict(200)
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/v\d+\.1\/topics\/answer\/\d+\/relation/i then reject_dict(200)
 # 核心过滤：删除回答中的广告卡片、屏蔽付费/盐选专栏内容
-^https?:\/\/api\.zhihu\.com\/questions\/\d+(\/answers|\?include=) response-body-json-jq 'del(.ad_info, .data.ad_info?, .query_info) | if (.data | type) == "array" then .data |= map(select(.target?.answer_type? // "" | tostring | contains("paid") | not)) else . end'
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/questions\/\d+(\/answers|\?include=)/i then response.json.jq(`del(.ad_info, .data.ad_info?, .query_info) | if (.data | type) == "array" then .data |= map(select(.target?.answer_type? // "" | tostring | contains("paid") | not)) else . end`)
 # 热榜信息流：仅保留正常榜单内容
-^https?:\/\/api\.zhihu\.com\/topstory\/hot-lists response-body-json-jq '.data |= map(select(.type == "hot_list_feed" or .type == "hot_list_feed_video"))'
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/topstory\/hot-lists/i then response.json.jq(`.data |= map(select(.type == "hot_list_feed" or .type == "hot_list_feed_video"))`)
 # --- 系统服务 & 外链 ---
-^https?:\/\/api\.zhihu\.com\/(ab\/api\/v\d\/products\/zhihu\/platforms\/ios\/config|ad-style-service\/request) reject-dict
-^https?:\/\/appcloud2\.zhihu\.com\/v\d\/resource\?group_name=mp reject-dict
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/(ab\/api\/v\d\/products\/zhihu\/platforms\/ios\/config|ad-style-service\/request)/i then reject_dict(200)
+request if ${url} ~= /^https?:\/\/appcloud2\.zhihu\.com\/v\d\/resource\?group_name=mp/i then reject_dict(200)
 # 外链直接跳转（跳过知乎中间页）
-^https?:\/\/link\.zhihu\.com\/\?target=(https?%3A\/\/.*) 302 $1
+request if ${url} ~= /^https?:\/\/link\.zhihu\.com\/\?target=(https?%3A\/\/.*)/ as linkTarget then redirect(302, "${linkTarget.1}")
 # --- 网页版 (H5) 去广告 ---
-^https?:\/\/(api|www)\.zhihu\.com\/(distribute\/rhea\/qa_ad_card\/h5\/recommendation|api\/v\d\/(hot_recommendation|mcn\/v\d\/linkcards|(answers|questions)\/\d+\/related-readings)|commercial_api\/banners_v\d\/mobile_banner) reject-dict
-^https?:\/\/zhuanlan\.zhihu\.com\/api\/articles\/\d+\/recommendation reject-dict
+request if ${url} ~= /^https?:\/\/(api|www)\.zhihu\.com\/(distribute\/rhea\/qa_ad_card\/h5\/recommendation|api\/v\d\/(hot_recommendation|mcn\/v\d\/linkcards|(answers|questions)\/\d+\/related-readings)|commercial_api\/banners_v\d\/mobile_banner)/i then reject_dict(200)
+request if ${url} ~= /^https?:\/\/zhuanlan\.zhihu\.com\/api\/articles\/\d+\/recommendation/i then reject_dict(200)
 # --- 消息页净化 ---
 # 折叠官方消息、屏蔽垃圾营销助手消息
-^https?:\/\/api\.zhihu\.com\/notifications\/v\d\/(message|timeline\/entry\/system_message) response-body-json-jq '(if .column_head then .column_head |= map(if .id == "column_head_entry_invite" then .text = "您有\(.unread_count)条新的邀请回答" | .unread_count = 0 else . end) else . end) | (if .data then .data |= map(if (.content.title // .detail_title) == "官方账号消息" then .content.text = (if (.unread_count // 0) > 0 then "未读消息\(.unread_count)条" else "全部消息已读" end) | .is_read = true | .unread_count = 0 else . end) | .data |= map(select((.content.title // .detail_title) as $t | ["超赞包小助手", "知乎活动助手", "考研记事本", "创作者小助手"] | index($t) | not)) else . end)'
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/notifications\/v\d\/(message|timeline\/entry\/system_message)/i then response.json.jq(`(if .column_head then .column_head |= map(if .id == "column_head_entry_invite" then .text = "您有\(.unread_count)条新的邀请回答" | .unread_count = 0 else . end) else . end) | (if .data then .data |= map(if (.content.title // .detail_title) == "官方账号消息" then .content.text = (if (.unread_count // 0) > 0 then "未读消息\(.unread_count)条" else "全部消息已读" end) | .is_read = true | .unread_count = 0 else . end) | .data |= map(select((.content.title // .detail_title) as $t | ["超赞包小助手", "知乎活动助手", "考研记事本", "创作者小助手"] | index($t) | not)) else . end)`)
+
+# --- 以下规则由原 zheye.mini.js 迁移，固定逻辑交给 Rewrite，支持 [Argument] 参数 ---
+# 本地会员标识（开关参数 ${FakeVip} 直接绑定）
+response if ${FakeVip} == true && ${url} ~= /^https?:\/\/api\.zhihu\.com\/people\/self$/i then response.json.jq(`if (.vip_info | type) == "object" and .vip_info.is_vip == false then .vip_info.is_vip = true | .vip_info.vip_type = 2 | .vip_info.vip_icon = {"url":"https://picx.zhimg.com/v2-aa8a1823abfc46f14136f01d55224925.jpg?source=88ceefae","night_mode_url":"https://picx.zhimg.com/v2-aa8a1823abfc46f14136f01d55224925.jpg?source=88ceefae"} else . end`)
+
+# 回答列表 ad_info 清理与可见性字段修复（黑名单过滤在 Script 中处理）
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/questions\/\d+\/feeds?/i then response.json.jq(`del(.ad_info) | if (.data | type) == "array" then .data |= map(if .target then (.target.visible_only_to_author = false | .target.is_visible = true | .target.is_copyable = true) else . end) else . end`)
+
+# 文章详情页 third_business 删除（内容标签插入在 Script 中处理）
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/articles\/v\d+\/\d+/i then response.json.delete("third_business")
 
 [Script]
-# 获取用户信息 - 隔离用户数据，开启本地会员等
-http-response ^https?:\/\/api\.zhihu\.com\/people\/self$ requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_处理用户信息
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/people\/self$/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231") with requires_body=true, tag="哲也_用户信息记录"
 
-# 关键词屏蔽 - 解锁本地的关键词屏蔽功能，需要开启本地VIP
-http-request ^https?:\/\/api\.zhihu\.com\/feed-root\/block requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_解锁关键词屏蔽
+request if ${url} ~= /^https?:\/\/api\.zhihu\.com\/feed-root\/block/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231", {${KeywordBlock}, ${Config}, ${LogLevel}}) with requires_body=true, tag="哲也_解锁关键词屏蔽"
 
-# 优化软件配置 - 优化下发的配置文件来实现某些效果
-http-response ^https?:\/\/api\.zhihu\.com\/root\/tab\/v\d requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_优化推荐标签页
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/root\/tab\/v\d+/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231", {${RemoveFeedTabs}, ${LogLevel}}) with requires_body=true, tag="哲也_优化推荐标签页"
 
-# 推荐页 - 移除黑名单用户发布的文章、去除广告，及自定义一些屏蔽项目
-http-response ^https:\/\/(api|web-render)\.zhihu\.com\/topstory\/recommend requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_推荐页优化,argument=[{LogLevel},{Threshold},{KeywordBlock},{Config}]
+response if ${url} ~= /^https?:\/\/(api|web-render)\.zhihu\.com\/topstory\/recommend/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231", {${LogLevel}, ${Threshold}, ${KeywordBlock}, ${Config}}) with requires_body=true, tag="哲也_推荐页优化"
 
-# 回答列表 - 移除黑名单用户的回答及去除广告
-http-response ^https:\/\/api\.zhihu\.com\/questions\/\d+\/feeds? requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_回答列表优化,argument=[{LogLevel},{Threshold},{Config}]
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/questions\/\d+\/feeds?/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231", {${LogLevel}, ${Threshold}, ${Config}}) with requires_body=true, tag="哲也_回答列表优化"
 
-# 回答信息流 - 移除黑名单用户的回答、去除广告
-http-response ^https?:\/\/api\.zhihu\.com\/next-render requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_回答信息流优化,argument=[{LogLevel},{Threshold},{Config}]
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/next-render/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231") with requires_body=true, tag="哲也_回答信息流优化"
 
-# 评论页 - 去除黑名单用户发表的评论
-http-response ^https?:\/\/api\.zhihu\.com\/(comment_v\d\/)?(answers|comments?|articles|pins)\/\d+\/(root_|child_)?comments? requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_评论优化
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/(comment_v\d\/)?(answers|comments?|articles|pins)\/\d+\/(root_|child_)?comments?/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231") with requires_body=true, tag="哲也_评论优化"
 
-# 回答页 - 移除相关问题推荐
-http-response ^https:\/\/(page-info|api)\.zhihu\.com\/answers\/v\d\/\d+ requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_回答页广告移除
+response if ${url} ~= /^https?:\/\/(page-info|api)\.zhihu\.com\/answers\/v\d\/\d+/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231", {${LogLevel}}) with requires_body=true, tag="哲也_回答页广告移除"
 
-# 文章页 - 移除相关问题推荐
-http-response ^https:\/\/api\.zhihu\.com\/articles\/v\d\/\d+ requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_文章页广告移除
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/articles\/v\d\/\d+/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231", {${CustomTags}, ${Config}, ${LogLevel}}) with requires_body=true, tag="哲也_文章页广告移除"
 
-# 关注页 - 屏蔽黑名单用户
-http-response ^https?:\/\/api\.zhihu\.com\/moments_v\d\? requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_关注列表优化
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/moments_v\d\?/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231") with requires_body=true, tag="哲也_关注列表优化"
 
-
-# 黑名单页 - 同步黑名单数据
-http-response ^https:\/\/api\.zhihu\.com\/settings\/blocked_users requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_同步黑名单
-
-# 回答页底部评论摘要 - 移除黑名单用户发表的评论
-http-response ^https?:\/\/www\.zhihu\.com\/api\/v\d\/comment_v\d\/answers\/\d+\/abstract_comment\? requires-body=1,script-path=https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js,tag=哲也_评论摘要优化
+response if ${url} ~= /^https?:\/\/api\.zhihu\.com\/settings\/blocked_users/i then script("https://raw.githubusercontent.com/Sheldontao/Scripts/refs/heads/main/loon/zhihu/zheye.mini.js?v=20261231") with requires_body=true, tag="哲也_同步黑名单"
 
 [MITM]
 hostname = www.zhihu.com,api.zhihu.com,zhuanlan.zhihu.com,m-cloud.zhihu.com,page-info.zhihu.com,web-render.zhihu.com
